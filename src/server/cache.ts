@@ -76,8 +76,14 @@ const LIMITE_BYTES = Number(process.env.CACHE_MAX_MB ?? 256) * 1024 * 1024
 /**
  * Guarda secundária, barata: impede que MUITAS entradas minúsculas inchem o
  * próprio Map. O teto que importa é o de bytes.
+ *
+ * Era 400 e virou o teto que mandava (24/11/2026): produção estava com as 400
+ * entradas cheias usando só 71 MB dos 256. Cada recorte novo expulsava um
+ * agregado ainda válido, que voltava ao ERP no próximo acesso — justo quando a
+ * réplica estava lenta. Agregados medem poucos KB; 3.000 deles cabem com folga
+ * no teto de bytes, que continua protegendo contra os grids grandes.
  */
-const LIMITE_ENTRADAS = 400
+const LIMITE_ENTRADAS = 3000
 
 const memo = new Map<string, Entrada>()
 const emVoo = new Map<string, Promise<unknown>>()
@@ -282,6 +288,22 @@ export async function memoizar<T>(
   // sem valor utilizável: espera
   const valor = await executarUmaVez(chave, ttlSegundos, fn)
   return { valor, estado: 'miss', idadeMs: 0 }
+}
+
+/**
+ * O valor guardado, SEM calcular nada: fresco, ou vencido mas ainda dentro da
+ * janela em que `memoizar` o serviria. Para quem monta uma resposta com o que
+ * já existe e manda calcular o resto em segundo plano (série de produtividade
+ * mês a mês do Executivo).
+ */
+export function espiar<T>(chave: string): T | undefined {
+  const e = memo.get(chave)
+  return e ? (e.valor as T) : undefined
+}
+
+/** Se a chave está sendo calculada agora — para não enfileirar a mesma duas vezes. */
+export function emCalculo(chave: string): boolean {
+  return emVoo.has(chave)
 }
 
 /** Chave estável: ordena as entradas para que a ordem dos filtros não importe. */

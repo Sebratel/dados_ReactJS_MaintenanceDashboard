@@ -92,6 +92,11 @@ export type PainelProps = {
   soTabela?: boolean
   /** Uma linha por registro (lista operacional); a tabela rola na horizontal se não couber. */
   semQuebra?: boolean
+  /**
+   * Abre na visão de tabela, mantendo o alternador. Para o painel cujo pedido
+   * É a tabela (o pivô Suporte × Campo, no formato do BI) e o gráfico é o apoio.
+   */
+  abrirEmTabela?: boolean
 }
 
 /**
@@ -118,8 +123,9 @@ export function Painel({
   textoVazio = 'Sem dados para este recorte.',
   soTabela = false,
   semQuebra = false,
+  abrirEmTabela = false,
 }: PainelProps) {
-  const [modoEscolhido, setModo] = useState<'grafico' | 'tabela'>('grafico')
+  const [modoEscolhido, setModo] = useState<'grafico' | 'tabela'>(abrirEmTabela ? 'tabela' : 'grafico')
   const modo = soTabela ? 'tabela' : modoEscolhido
 
   /**

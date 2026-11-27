@@ -21,14 +21,20 @@ export function HeatmapDiaTurno({
   dados,
   metrica = 'protocolos',
   altura,
+  selecionada = null,
+  aoClicar,
 }: {
   dados: CelulaHeatmap[]
   metrica?: 'protocolos' | 'mttr'
   altura?: number
+  /** célula em foco (turno 1–4, ordem natural) */
+  selecionada?: { dia: number; turno: number } | null
+  /** clique numa célula; recebe dia (0 = DOM) e turno (1–4) */
+  aoClicar?: (dia: number, turno: number) => void
 }) {
   const option = useMemo(
-    () => montarOpcaoHeatmap({ dados, metrica, tk: lerTokens() }),
-    [dados, metrica]
+    () => montarOpcaoHeatmap({ dados, metrica, tk: lerTokens(), selecionada }),
+    [dados, metrica, selecionada]
   )
 
   return (
@@ -36,6 +42,15 @@ export function HeatmapDiaTurno({
       option={option}
       altura={altura}
       aria-label={`Matriz de ${metrica === 'mttr' ? 'MTTR médio' : 'protocolos abertos'} por dia da semana e turno`}
+      aoClicar={
+        aoClicar
+          ? (i) => {
+              // o dataIndex segue a ordem de `dados` (montarOpcaoHeatmap mapeia 1:1)
+              const c = dados[i]
+              if (c) aoClicar(c.diaSemana, Number(c.turno.charAt(0)))
+            }
+          : undefined
+      }
     />
   )
 }

@@ -8,6 +8,7 @@ import {
   HeatmapChart,
   CustomChart,
   ScatterChart,
+  PieChart,
 } from 'echarts/charts'
 import {
   GridComponent,
@@ -34,6 +35,8 @@ echarts.use([
   // os pontos clicáveis da curva de 48h (Predições). Série que não está aqui
   // é IGNORADA em silêncio — sem erro, o gráfico só não a desenha
   ScatterChart,
+  // a rosca do motivo do agendamento (Tempos)
+  PieChart,
   GridComponent,
   TooltipComponent,
   LegendComponent,

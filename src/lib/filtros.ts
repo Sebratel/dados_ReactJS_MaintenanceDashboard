@@ -104,6 +104,27 @@ export const CLASSE_REC_POR_CODIGO = {
 
 export type CodigoClasseRec = keyof typeof CLASSE_REC_POR_CODIGO
 
+/**
+ * As classes de recorrência são ACUMULADAS na contagem (decisão da Manutenção,
+ * 26/11/2026): todo Recorrente 60 também voltou em 30 dias, então conta no 30;
+ * todo Recorrente 90 conta no 60 e no 30. Assim "Recorrente 30" = total de
+ * recorrentes do mês = taxa de recorrência (nov/26: 113 de 1.645 = 6,87%,
+ * contra 103 = 6,26% na contagem exclusiva que vigorou até então).
+ *
+ * A classe de cada LINHA continua sendo a mais alta que ela cumpre (é o que
+ * a coluna "Classe" da tabela mostra); esta função diz se a linha entra no
+ * cartão, na barra e no clique de `alvo`. "Não recorrente" segue exclusivo.
+ */
+const NIVEL_RECORRENCIA: Record<string, number> = {
+  'Recorrente 30': 1,
+  'Recorrente 60': 2,
+  'Recorrente 90': 3,
+}
+export function cumpreClasseRec(classeDaLinha: string, alvo: string): boolean {
+  if (alvo === 'Não recorrente') return classeDaLinha === alvo
+  return (NIVEL_RECORRENCIA[classeDaLinha] ?? 0) >= (NIVEL_RECORRENCIA[alvo] ?? 99)
+}
+
 export const FiltrosSchema = z.object({
   de: dataISO,
   ate: dataISO,
@@ -137,6 +158,20 @@ export const FiltrosSchema = z.object({
    * espaço vira %C3%A3o%20 no link que a pessoa copia para o colega.
    */
   classeRec: z.enum(['r30', 'r60', 'r90', 'nao']).optional(),
+  /**
+   * Célula do mapa de calor de Tempos em foco: `<dia>-<turno>`, dia 0 (DOM) a
+   * 6 (SÁB) e turno 1 a 4 (a ordem de `TURNOS`). Filtro LOCAL, como
+   * `classeRec`: só o detalhe do mapa o lê, e a tela o tira dos filtros dos
+   * outros painéis para que clicar numa célula não recalcule a página inteira
+   * (pedido da Manutenção em 25/11/2026: "clicar no tempo e ver os protocolos").
+   */
+  celula: z.string().regex(/^[0-6]-[1-4]$/).optional(),
+  /**
+   * Motivo do agendamento em foco no painel de Tempos (pedido de 27/11/2026).
+   * Filtro LOCAL, como `celula`: só a lista de protocolos do painel o lê.
+   * Códigos de `CLASSES_AGENDAMENTO` (server/indicadores/agendamento.ts).
+   */
+  agendamento: z.enum(['conforme', 'pedido', 'sem', 'prev']).optional(),
   equipe: listaTexto,
   tecnico: listaTexto,
   catalogo: listaTexto,
@@ -249,6 +284,8 @@ export function parsearFiltros(sp: URLSearchParams | Record<string, string | str
     cidade: obj.cidade,
     bairro: obj.bairro,
     classeRec: obj.classeRec,
+    celula: obj.celula,
+    agendamento: obj.agendamento,
     equipe: obj.equipe,
     tecnico: obj.tecnico,
     catalogo: obj.catalogo,

@@ -11,7 +11,7 @@ import {
   baseTooltip,
   rotuloValor,
 } from '@/lib/tema'
-import { fmtHoras, fmtHorasCurto, fmtPeriodo } from '@/lib/formato'
+import { fmtHoras, fmtHorasCurto, fmtHorasMinutos, fmtPeriodo } from '@/lib/formato'
 import type { PontoSerie } from '@/server/indicadores/serie'
 import type { Granularidade } from '@/lib/filtros'
 
@@ -58,6 +58,9 @@ export function SerieMttr({
         axisLabel: { color: tk.textMuted, fontSize: 11, hideOverlap: true },
       }),
       yAxis: baseEixoValor(tk, {
+        // folga de 15% acima do maior ponto: sem ela o rótulo do pico
+        // ("34:55") saía cortado pela borda de cima do gráfico
+        max: (v: { max: number }) => Math.ceil((v.max * 1.15) / 5) * 5,
         axisLabel: {
           color: tk.textMuted,
           fontSize: 11,
@@ -106,13 +109,14 @@ export function SerieMttr({
            * `SerieTemporal`, onde duas linhas dividem o eixo e os números de uma
            * cairiam sobre a outra.
            *
-           * `fmtHorasCurto` e não `fmtHoras`: "18,2h" ocupa ~30 px, enquanto
-           * "18h 12min" ocupa o dobro e faria o `hideOverlap` derrubar metade
-           * dos pontos num recorte mensal. A forma longa continua no tooltip.
+           * HH:MM (pedido da Manutenção em 27/11/2026: "20,1h" não é como
+           * ela lê tempo). Sem os segundos de `fmtHoras`: "18:12" tem a largura
+           * de "18,2h", e HH:MM:SS faria o `hideOverlap` derrubar metade dos
+           * pontos num recorte diário. A forma longa continua no tooltip.
            */
           ...rotuloValor({
             n: dados.length,
-            formatter: (p) => (p.value === null ? '' : fmtHorasCurto(p.value)),
+            formatter: (p) => (p.value === null ? '' : fmtHorasMinutos(p.value)),
             cor: tk.textSecondary,
           }),
           markLine:
@@ -123,7 +127,7 @@ export function SerieMttr({
                   symbol: 'none',
                   lineStyle: { color: tk.textMuted, type: 'dashed', width: 1 },
                   label: {
-                    formatter: `média ${fmtHorasCurto(media)}`,
+                    formatter: `média ${fmtHorasMinutos(media)}`,
                     color: tk.textMuted,
                     fontSize: 10,
                     position: 'insideEndTop' as const,

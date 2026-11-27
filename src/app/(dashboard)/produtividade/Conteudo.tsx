@@ -12,7 +12,11 @@ import { ComposicaoDiaria } from '@/components/charts/ComposicaoDiaria'
 import { SerieAssertividade } from '@/components/charts/SerieAssertividade'
 import { RankingComposto } from '@/components/charts/RankingComposto'
 import { RankingSimples } from '@/components/charts/RankingSimples'
-import { fmtDec, fmtFracaoPct, fmtInt, fmtData } from '@/lib/formato'
+import { fmtDec, fmtFracaoPct, fmtInt, fmtData, fmtPeriodo } from '@/lib/formato'
+import { agruparProdutividade } from '@/lib/agregarPeriodo'
+import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
+
+const NOME_PERIODO = { dia: 'dia', semana: 'semana', mes: 'mês' } as const
 
 /** Ordenações possíveis do ranking de técnicos — cada uma responde outra pergunta. */
 const ORDENS = [
@@ -44,6 +48,30 @@ export function ProdutividadeConteudo() {
   const t = d?.total
 
   const erro = q.error ? String(q.error.message) : null
+
+  /**
+   * A série respeita a granularidade da barra (pedido da Manutenção em
+   * 25/11/2026: "mesmo marcando MÊS ele traz diário"). A soma é feita aqui,
+   * sobre o diário que já veio — a consulta é a mesma em qualquer granularidade.
+   */
+  const g = filtros.granularidade
+  const serieAgrupada: PontoProdutividadeDia[] = useMemo(() => {
+    const porDia = d?.porDia ?? []
+    if (g === 'dia') return porDia
+    return agruparProdutividade(porDia, g).map((p) => {
+      const totalVisitas = p.produtivo + p.improdutivo + p.semAcao
+      return {
+        dia: p.periodo,
+        produtivo: p.produtivo,
+        improdutivo: p.improdutivo,
+        semAcao: p.semAcao,
+        totalVisitas,
+        totalVisitasReais: p.totalVisitasReais,
+        assertividadeVisita: totalVisitas > 0 ? p.produtivo / totalVisitas : null,
+        assertividadeCampo: p.assertividadeCampo,
+      }
+    })
+  }, [d?.porDia, g])
   const nota = q.data
     ? `${fmtInt(q.data.meta.linhasMatriz)} combinações · consulta em ${fmtInt(q.data.meta.ms)} ms · ${
         q.data.meta.cache === 'miss' ? 'consultado agora' : `cache de ${fmtData(q.data.meta.geradoEm.slice(0, 10))}`
@@ -140,10 +168,10 @@ export function ProdutividadeConteudo() {
         data de criação — que é outro número.
       */}
       <p className="nota-tela" role="note">
-        <strong>Nesta página o período é sempre pelo dia agendado</strong> e a série é
-        diária — a produtividade é medida por visita, não por protocolo, então os
-        controles de <em>eixo da data</em> e <em>granularidade</em> não se aplicam aqui.
-        Os demais filtros valem normalmente.
+        <strong>Nesta página o período é sempre pelo dia agendado</strong> — a
+        produtividade é medida por visita, não por protocolo, então o{' '}
+        <em>eixo da data</em> não se aplica aqui. A <em>granularidade</em> agrupa as duas
+        séries abaixo (dia, semana ou mês); os demais filtros valem normalmente.
       </p>
 
       <Kpis rotulo="Indicadores de produtividade de campo">
@@ -230,23 +258,23 @@ export function ProdutividadeConteudo() {
 
       {/* desfecho e assertividade empilhados: mesmo eixo X, escalas diferentes */}
       <Painel
-        titulo="Desfecho das visitas por dia"
+        titulo={`Desfecho das visitas por ${NOME_PERIODO[g]}`}
         classe="v-grafico"
-        descricao="Total da barra = visitas do dia. A fatia vermelha é o que se perdeu."
+        descricao={`Total da barra = visitas do ${NOME_PERIODO[g]}. A fatia vermelha é o que se perdeu.`}
         carregando={q.isLoading}
         erro={erro}
         nota={nota}
         tabela={{
           colunas: [
-            { chave: 'dia', rotulo: 'Dia' },
+            { chave: 'dia', rotulo: g === 'dia' ? 'Dia' : 'Período' },
             { chave: 'produtivo', rotulo: 'Produtivo', alinhar: 'dir' },
             { chave: 'improdutivo', rotulo: 'Improdutivo', alinhar: 'dir' },
             { chave: 'semAcao', rotulo: 'Sem ação', alinhar: 'dir' },
             { chave: 'total', rotulo: 'Total', alinhar: 'dir' },
             { chave: 'assertiv', rotulo: 'Assertiv. campo', alinhar: 'dir' },
           ],
-          linhas: (d?.porDia ?? []).map((x) => ({
-            dia: fmtData(x.dia),
+          linhas: serieAgrupada.map((x) => ({
+            dia: g === 'dia' ? fmtData(x.dia) : fmtPeriodo(x.dia, g),
             produtivo: fmtInt(x.produtivo),
             improdutivo: fmtInt(x.improdutivo),
             semAcao: fmtInt(x.semAcao),
@@ -255,29 +283,29 @@ export function ProdutividadeConteudo() {
           })),
         }}
       >
-        {d && <ComposicaoDiaria dados={d.porDia} />}
+        {d && <ComposicaoDiaria dados={serieAgrupada} granularidade={g} />}
       </Painel>
 
       <Painel
-        titulo="Assertividade de campo por dia"
+        titulo={`Assertividade de campo por ${NOME_PERIODO[g]}`}
         classe="v-tabela"
-        descricao="Mesmo eixo X do painel acima — painel separado porque taxa e contagem não compartilham escala"
+        descricao="Mesmo eixo X do painel acima — painel separado porque taxa e contagem não compartilham escala. Fora do dia, a taxa sai da soma do período, não da média das diárias."
         carregando={q.isLoading}
         erro={erro}
         tabela={{
           colunas: [
-            { chave: 'dia', rotulo: 'Dia' },
+            { chave: 'dia', rotulo: g === 'dia' ? 'Dia' : 'Período' },
             { chave: 'assertiv', rotulo: 'Assertiv. campo', alinhar: 'dir' },
             { chave: 'reais', rotulo: 'Visitas reais', alinhar: 'dir' },
           ],
-          linhas: (d?.porDia ?? []).map((x) => ({
-            dia: fmtData(x.dia),
+          linhas: serieAgrupada.map((x) => ({
+            dia: g === 'dia' ? fmtData(x.dia) : fmtPeriodo(x.dia, g),
             assertiv: fmtFracaoPct(x.assertividadeCampo, 1),
             reais: fmtInt(x.totalVisitasReais),
           })),
         }}
       >
-        {d && <SerieAssertividade dados={d.porDia} />}
+        {d && <SerieAssertividade dados={serieAgrupada} granularidade={g} />}
       </Painel>
 
       <div className="titulo-grupo">

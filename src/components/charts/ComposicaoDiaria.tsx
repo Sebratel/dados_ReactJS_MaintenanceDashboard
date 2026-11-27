@@ -11,7 +11,7 @@ import {
   baseTooltip,
   rotuloValor,
 } from '@/lib/tema'
-import { fmtDiaCurto, fmtFracaoPct, fmtInt } from '@/lib/formato'
+import { fmtFracaoPct, fmtInt, fmtPeriodo } from '@/lib/formato'
 import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
 
 /**
@@ -31,9 +31,12 @@ import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
 export function ComposicaoDiaria({
   dados,
   altura,
+  granularidade = 'dia',
 }: {
   dados: PontoProdutividadeDia[]
   altura?: number
+  /** com semana/mês os pontos já vêm somados e `dia` é o início do período */
+  granularidade?: 'dia' | 'semana' | 'mes'
 }) {
 
   const option = useMemo(() => {
@@ -89,7 +92,7 @@ export function ComposicaoDiaria({
           if (!d) return ''
           const linha = (rot: string, v: number, cor: string) =>
             `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${cor};margin-right:6px"></span>${rot} <b>${fmtInt(v)}</b>`
-          return `<b>${fmtDiaCurto(d.dia)}</b><br/>
+          return `<b>${fmtPeriodo(d.dia, granularidade)}</b><br/>
             ${linha('Produtivo', d.produtivo, tk.statusGood)}<br/>
             ${linha('Improdutivo', d.improdutivo, tk.statusCritical)}<br/>
             ${linha('Sem ação', d.semAcao, tk.statusWarning)}<br/>
@@ -108,7 +111,7 @@ export function ComposicaoDiaria({
         textStyle: { color: tk.textSecondary, fontSize: 11 },
       },
       xAxis: baseEixoCategoria(tk, {
-        data: dados.map((d) => fmtDiaCurto(d.dia)),
+        data: dados.map((d) => fmtPeriodo(d.dia, granularidade)),
         axisLabel: { color: tk.textMuted, fontSize: 11, hideOverlap: true },
       }),
       yAxis: baseEixoValor(tk),
@@ -121,7 +124,7 @@ export function ComposicaoDiaria({
         serie('Sem ação', tk.statusWarning, (d) => d.semAcao, true),
       ],
     }
-  }, [dados])
+  }, [dados, granularidade])
 
   return (
     <Chart

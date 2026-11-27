@@ -88,3 +88,100 @@ export async function obterHeatmap(f: Filtros): Promise<{
     data,
   }
 }
+
+export type ProtocoloDaCelula = {
+  protocolo: string
+  criado: string
+  encerrado: string | null
+  mttrHoras: number | null
+  status: string | null
+  tipo: string | null
+  catalogo: string | null
+  cidade: string | null
+  bairro: string | null
+  base: string | null
+  executor: string | null
+  tecnicos: string | null
+  agendamentos: number
+}
+
+/**
+ * OS PROTOCOLOS DE UMA CÉLULA DO MAPA — pedido da Manutenção em 25/11/2026:
+ * clicar em "29:45:59" e ver quais reparos fazem aquele número.
+ *
+ * O FROM e o WHERE são os do mapa, mais "dia e turno da abertura = célula".
+ * A quantidade de linhas é a contagem da célula POR CONSTRUÇÃO — por isso não
+ * reaproveita a lista de Protocolos, que tem teto de 15 mil linhas e cortaria o
+ * ano. E nada de nome, endereço ou telefone do cliente: o detalhe vive em
+ * Tempos, e quem tem Tempos não necessariamente tem Protocolos.
+ *
+ * O MTTR da célula é a média SÓ dos encerrados; a lista traz também os que
+ * ainda estão abertos (contam em "Abertos"), com o MTTR vazio.
+ */
+export async function obterDetalheHeatmap(f: Filtros): Promise<{
+  data: ProtocoloDaCelula[]
+  meta: { celula: string | null; dia: string | null; turno: string | null }
+  ms: number
+}> {
+  if (!f.celula) return { data: [], meta: { celula: null, dia: null, turno: null }, ms: 0 }
+  const [d, t] = f.celula.split('-').map(Number) as [number, number]
+  const turno = TURNOS[t - 1]!
+  const fAbertura = porAbertura(f)
+  const FROM = montarFrom({ ...partesNecessarias(f), agenda: true })
+  const w = montarWhere(fAbertura)
+  const pDia = `$${w.params.push(d)}`
+  const pTurno = `$${w.params.push(turno)}`
+  const sql = /* sql */ `
+    SELECT DISTINCT ON (ai.protocol)
+           ai.protocol::text AS protocolo,
+           to_char(a.created, 'YYYY-MM-DD HH24:MI') AS criado,
+           to_char(a.conclusion_date, 'YYYY-MM-DD HH24:MI') AS encerrado,
+           round((${EXPR.mttrHoras})::numeric, ${CASAS_HORA})::float8 AS mttr_h,
+           st.title AS status, it.title AS tipo, cs.title AS catalogo,
+           p.city AS cidade, p.neighborhood AS bairro,
+           s.regiao_agenda AS base, s.instalador AS executor, s.tecnicos_agenda AS tecnicos,
+           coalesce(s.qtd_agendamentos, 0)::int AS agendamentos
+    ${FROM}
+    ${w.sql}
+      AND ${EXPR.diaSemanaNum} = ${pDia}
+      AND (${EXPR.turno}) = ${pTurno}
+    ORDER BY ai.protocol
+  `
+  const r = await consultarErp<{
+    protocolo: string
+    criado: string
+    encerrado: string | null
+    mttr_h: number | null
+    status: string | null
+    tipo: string | null
+    catalogo: string | null
+    cidade: string | null
+    bairro: string | null
+    base: string | null
+    executor: string | null
+    tecnicos: string | null
+    agendamentos: number
+  }>(sql, w.params)
+
+  // maior MTTR primeiro: a pergunta é "por que esta célula está vermelha";
+  // os ainda abertos (sem MTTR) vão para o fim
+  const data = r.rows
+    .map((x) => ({
+      protocolo: x.protocolo,
+      criado: x.criado,
+      encerrado: x.encerrado,
+      mttrHoras: x.mttr_h,
+      status: x.status,
+      tipo: x.tipo,
+      catalogo: x.catalogo,
+      cidade: x.cidade,
+      bairro: x.bairro,
+      base: x.base,
+      executor: x.executor,
+      tecnicos: x.tecnicos,
+      agendamentos: x.agendamentos,
+    }))
+    .sort((a, b) => (b.mttrHoras ?? -1) - (a.mttrHoras ?? -1))
+
+  return { ms: r.ms, meta: { celula: f.celula, dia: DIAS[d]!, turno: turno.slice(3) }, data }
+}

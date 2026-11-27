@@ -20,6 +20,10 @@ export type PontoVolumeCoef = {
   /** volume ÷ base de clientes; `null` quando o Data Hub não cobre o mês */
   coeficiente: number | null
   baseClientes: number | null
+  /** meta do coeficiente no ponto (só por dia, no Executivo); ausente = sem linha de meta */
+  meta?: number | null
+  /** base sem medição no período — veio da última conhecida */
+  baseEstimada?: boolean
 }
 
 /**
@@ -51,6 +55,9 @@ export function VolumeComCoeficiente({
   const option = useMemo(() => {
     const tk = lerTokens()
     const n = dados.length
+    const temMeta = dados.some((d) => d.meta !== undefined && d.meta !== null)
+    const maxCoef = Math.max(0, ...dados.map((d) => d.coeficiente ?? 0))
+    const casasEixo = maxCoef < 0.01 ? 2 : 1
 
     return {
       grid: baseGrid(tk, { top: 44, right: 8 }),
@@ -63,11 +70,13 @@ export function VolumeComCoeficiente({
           const base =
             d.baseClientes === null
               ? `<span style="color:${tk.statusWarning}">sem base no Data Hub</span>`
-              : `${fmtInt(d.baseClientes)} clientes`
+              : `${fmtInt(d.baseClientes)} clientes${d.baseEstimada ? ' (estimada: sem medição no período)' : ''}`
+          const meta =
+            d.meta !== undefined && d.meta !== null ? `Meta <b>${fmtFracaoPct(d.meta, 2)}</b><br/>` : ''
           return `<b>${d.rotulo}</b><br/>
             ${rotuloVolume} <b>${fmtInt(d.volume)}</b><br/>
             Sobre a base <b>${fmtFracaoPct(d.coeficiente, 2)}</b><br/>
-            <span style="color:${tk.textMuted}">${base}</span>`
+            ${meta}<span style="color:${tk.textMuted}">${base}</span>`
         },
       }),
       legend: {
@@ -90,7 +99,9 @@ export function VolumeComCoeficiente({
           axisLabel: {
             color: tk.textMuted,
             fontSize: 11,
-            formatter: (v: number) => fmtFracaoPct(v, 1),
+            // coeficiente DIÁRIO fica em décimos de ponto (0,04%–0,19%): com uma
+            // casa o eixo repetia "0,2% 0,2% 0,1%" e não dava para ler a escala
+            formatter: (v: number) => fmtFracaoPct(v, casasEixo),
           },
         }),
       ],
@@ -140,6 +151,22 @@ export function VolumeComCoeficiente({
             distancia: 8,
           }),
         },
+        // a meta do coeficiente por dia da semana: tracejada e sem rótulo, para
+        // ser referência e não mais uma série competindo com a do coeficiente
+        ...(temMeta
+          ? [
+              {
+                name: 'Meta',
+                type: 'line' as const,
+                yAxisIndex: 1,
+                step: 'middle' as const,
+                data: dados.map((d) => d.meta ?? null),
+                lineStyle: { width: 1.5, type: 'dashed' as const, color: tk.textMuted },
+                itemStyle: { color: tk.textMuted },
+                symbol: 'none',
+              },
+            ]
+          : []),
       ],
     }
   }, [dados, rotuloVolume])
