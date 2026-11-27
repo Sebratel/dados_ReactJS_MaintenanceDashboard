@@ -403,7 +403,7 @@ export function VisaoExecutivaConteudo() {
         // notebook (26/11/2026). O gráfico, aqui, leva altura própria.
         classe="v-auto"
         abrirEmTabela
-        descricao="Reparos de cliente (incidente/problema, incidente/recorrente e intenção de cancelamento) por mês de abertura e catálogo: Suporte Tecnico resolveu sem ir a campo; Oper. Reparo/Tecnologia foram a campo. Cancelados fora."
+        descricao="Reparos de cliente (incidente/problema, incidente/recorrente e retorno prioritário) por mês de abertura e catálogo: Suporte Tecnico resolveu sem ir a campo; Oper. Reparo/Tecnologia foram a campo. Cancelados fora."
         carregando={suporte.isLoading}
         erro={suporte.error ? String(suporte.error.message) : null}
         nota="Sempre por mês. Da barra de filtros valem só período, cidade e bairro — catálogo, tipo e equipe definem as próprias colunas deste painel."
