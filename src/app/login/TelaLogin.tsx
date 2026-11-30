@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth'
 import { obterAuth, type ConfigFirebase } from '@/lib/firebaseCliente'
-import { gravarSessao } from '@/lib/clienteHttp'
+import { gravarSessao, gravarSessaoDetalhada } from '@/lib/clienteHttp'
 import { Icone } from '@/components/Icone'
 
 /**
@@ -35,6 +35,8 @@ const MOTIVOS: Record<string, string> = {
   'projeto-errado': 'Esse login é de outro sistema. Entre novamente por aqui.',
   'assinatura-invalida': 'Não consegui validar seu login anterior. Entre novamente.',
   'token-malformado': 'Não consegui validar seu login anterior. Entre novamente.',
+  derrubada: 'Sua sessão foi encerrada por um administrador. Entre novamente.',
+  'sessao-derrubada': 'Sua sessão foi encerrada por um administrador. Entre novamente.',
 }
 
 /** Estes dois não são erro: são explicação, e têm aviso próprio no card. */
@@ -110,16 +112,21 @@ export function TelaLogin({
           setEstado('pronto')
           return
         }
-        void gravarSessao(user)
-          .then((ok) => {
+        void gravarSessaoDetalhada(user)
+          .then(({ ok, motivo }) => {
             if (ok) {
               location.assign(destino)
               return
             }
             // Token bom para o Firebase e recusado por nós: tipicamente conta
-            // pessoal. Encerrar aqui evita o laço de tentar a mesma conta.
+            // pessoal — ou sessão derrubada na Configurações, que só volta com
+            // um login novo. Encerrar aqui evita o laço de tentar a mesma.
             void auth.signOut()
-            setErro(`Entre com uma conta @${dominio}.`)
+            setErro(
+              motivo === 'sessao-derrubada'
+                ? MOTIVOS['sessao-derrubada']!
+                : `Entre com uma conta @${dominio}.`
+            )
             setEstado('pronto')
           })
           .catch(() => {

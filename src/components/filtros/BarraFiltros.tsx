@@ -11,6 +11,9 @@ import { Icone } from '@/components/Icone'
 import { Segmentado } from '@/components/Segmentado'
 import { SeletorLista } from './SeletorLista'
 import { SeletorPeriodo } from './SeletorPeriodo'
+import { MeuFiltro } from './MeuFiltro'
+import { useFiltroSalvo } from './FiltroSalvo'
+import { extrairFiltroSalvavel, restringirFiltro } from '@/lib/filtroSalvo'
 
 const CAMPOS_MULTI = [
   // Base primeiro de propósito: é o corte de supervisão, o mais usado.
@@ -165,6 +168,17 @@ export function BarraFiltros() {
    * Tela de dados que não obedece aos filtros (Predições) declara
    * `semFiltros` no catálogo.
    */
+  // "Meu filtro": o recorte atual e o salvo, comparados como esta tela os vê
+  const { salvo } = useFiltroSalvo()
+  const filtroAtual = useMemo(() => extrairFiltroSalvavel(sp.toString()), [sp])
+  const salvoNestaTela = useMemo(
+    () =>
+      salvo === null
+        ? null
+        : restringirFiltro(salvo, { tipo: tiposPermitidos, catalogo: catalogosPermitidos }),
+    [salvo, tiposPermitidos, catalogosPermitidos]
+  )
+
   if (!telaTemFiltros(pathname)) return null
 
   return (
@@ -256,17 +270,25 @@ export function BarraFiltros() {
           )
         })}
 
-        {temFiltroDim && (
-          <button
-            type="button"
-            className="limpar"
-            onClick={() =>
-              aplicar(Object.fromEntries(CAMPOS_MULTI.map((c) => [c.chave, undefined])))
-            }
-          >
-            <Icone nome="fechar" tamanho={12} /> Limpar filtros
-          </button>
-        )}
+        <span className="filtros-fim">
+          {temFiltroDim && (
+            <button
+              type="button"
+              className="limpar"
+              onClick={() =>
+                aplicar(Object.fromEntries(CAMPOS_MULTI.map((c) => [c.chave, undefined])))
+              }
+            >
+              <Icone nome="fechar" tamanho={12} /> Limpar filtros
+            </button>
+          )}
+          <MeuFiltro
+            atual={filtroAtual}
+            salvoNestaTela={salvoNestaTela}
+            rotulos={Object.fromEntries(CAMPOS_MULTI.map((c) => [c.chave, c.label])) as Record<(typeof CAMPOS_MULTI)[number]['chave'], string>}
+            aoAplicar={aplicar}
+          />
+        </span>
       </div>
 
       {/*

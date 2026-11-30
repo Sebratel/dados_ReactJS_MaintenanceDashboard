@@ -3,8 +3,10 @@ import { Suspense } from 'react'
 import { Cabecalho } from '@/components/Cabecalho'
 import { BarraFiltros } from '@/components/filtros/BarraFiltros'
 import { SessaoFirebase } from '@/components/SessaoFirebase'
+import { PortaoFiltroSalvo, ProvedorFiltroSalvo } from '@/components/filtros/FiltroSalvo'
 import { obterConfigFirebase } from '@/server/auth/configCliente'
 import { resolverAcesso } from '@/server/auth/acesso'
+import { lerFiltroSalvo } from '@/server/filtroSalvo'
 
 /**
  * ESTE LAYOUT É DINÂMICO DE PROPÓSITO, e a razão é de correção, não de gosto.
@@ -57,6 +59,9 @@ export default async function LayoutDashboard({ children }: { children: React.Re
    */
   const acesso = await resolverAcesso(email)
   const telasPermitidas = [...acesso.telas]
+  // "Meu filtro" (30/11/2026): lido aqui para chegar pronto, sem uma ida a
+  // mais à API na abertura — ver components/filtros/FiltroSalvo.tsx
+  const filtroSalvo = lerFiltroSalvo(email)
 
   return (
     /**
@@ -68,28 +73,34 @@ export default async function LayoutDashboard({ children }: { children: React.Re
      * o raiz é estático — ver acima — e a tela de login conduz o próprio fluxo.
      */
     <SessaoFirebase config={obterConfigFirebase()}>
-      {/* Suspense porque os dois leem a query string (`useSearchParams`). As
-          alturas do fallback são as reais (topo 52 + navegação 36; barra 50),
-          para a tela não pular. */}
-      <Suspense fallback={<div style={{ height: 88 }} />}>
-        <Cabecalho
-          papel={acesso.papel}
-          telasPermitidas={telasPermitidas}
-          controleAtivo={acesso.controleAtivo}
-        />
-      </Suspense>
+      <ProvedorFiltroSalvo inicial={filtroSalvo}>
+        {/* Suspense porque os dois leem a query string (`useSearchParams`). As
+            alturas do fallback são as reais (topo 52 + navegação 36; barra 50),
+            para a tela não pular. */}
+        <Suspense fallback={<div style={{ height: 88 }} />}>
+          <Cabecalho
+            papel={acesso.papel}
+            telasPermitidas={telasPermitidas}
+            controleAtivo={acesso.controleAtivo}
+          />
+        </Suspense>
 
-      {/*
-        A barra só existe nas telas de dados — e QUEM DECIDE ISSO é a própria
-        `BarraFiltros`, pelo `usePathname()`, não este layout. Pelo mesmo motivo
-        do item Z: o caminho que o layout enxerga é o da tela anterior.
-      */}
-      <Suspense fallback={<div style={{ height: 50 }} />}>
-        <BarraFiltros />
-      </Suspense>
-      {/* sem padding aqui: cada tela abre com `.pagina` (padrao.css), que tem o
-          dela e a conta de altura das faixas */}
-      <main>{children}</main>
+        {/*
+          A barra só existe nas telas de dados — e QUEM DECIDE ISSO é a própria
+          `BarraFiltros`, pelo `usePathname()`, não este layout. Pelo mesmo motivo
+          do item Z: o caminho que o layout enxerga é o da tela anterior.
+        */}
+        <Suspense fallback={<div style={{ height: 50 }} />}>
+          <BarraFiltros />
+        </Suspense>
+        {/* sem padding aqui: cada tela abre com `.pagina` (padrao.css), que tem o
+            dela e a conta de altura das faixas */}
+        <main>
+          <Suspense fallback={null}>
+            <PortaoFiltroSalvo>{children}</PortaoFiltroSalvo>
+          </Suspense>
+        </main>
+      </ProvedorFiltroSalvo>
     </SessaoFirebase>
   )
 }

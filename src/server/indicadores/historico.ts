@@ -37,43 +37,6 @@ import { montarFrom, montarWhere, partesNecessarias } from './base'
  * corrente usa o último dia com medição, que é o melhor retrato disponível.
  */
 
-export type MetricaHistorico = 'entrantes' | 'clientes' | 'preventivas'
-
-export type PontoMesHistorico = {
-  /** 'YYYY-MM' */
-  mes: string
-  entrantes: number
-  clientes: number
-  preventivas: number
-  /** base do último dia MEDIDO do mês — `null` se o Data Hub não cobre o mês */
-  baseClientes: number | null
-}
-
-export type ItemBaseHistorico = {
-  base: string
-  entrantes: number
-  clientes: number
-  preventivas: number
-}
-
-export type ResultadoHistorico = {
-  data: {
-    porMes: PontoMesHistorico[]
-    porBase: ItemBaseHistorico[]
-  }
-  meta: { apenasRegiao: boolean; mesesSemBase: number }
-  ms: number
-}
-
-type LinhaMes = {
-  mes: string
-  entrantes: number
-  clientes: number
-  preventivas: number
-}
-
-type LinhaBase = LinhaMes & { base: string | null }
-
 /**
  * FROM, WHERE e as três contagens — compartilhados pela série mensal do
  * Histórico e pela série por período do Executivo, para os dois nunca
@@ -124,84 +87,6 @@ function consultaHistorico(f: Filtros) {
     count(distinct ai.protocol)::int AS total`
 
   return { apenasRegiao, cidades, FROM, w, lateralInstalacao, selecao }
-}
-
-export async function obterHistorico(f: Filtros): Promise<ResultadoHistorico> {
-  const { apenasRegiao, cidades, FROM, w, lateralInstalacao, selecao } = consultaHistorico(f)
-
-  const sqlMes = /* sql */ `
-    SELECT to_char(date_trunc('month', a.created), 'YYYY-MM') AS mes,
-           ${selecao}
-    ${FROM}
-    ${lateralInstalacao}
-    ${w.sql}
-    GROUP BY 1
-    ORDER BY 1
-  `
-
-  const sqlBaseDim = /* sql */ `
-    SELECT s.regiao_agenda AS base,
-           ${selecao}
-    ${FROM}
-    ${lateralInstalacao}
-    ${w.sql}
-    GROUP BY 1
-  `
-
-  // ── denominador: base de clientes por dia (MariaDB), reduzida ao mês ──
-  const sqlBase = `
-    SELECT DATE(\`date\`) AS dia, SUM(total) AS clientes
-      FROM Autentication_Contracts_Daily
-     WHERE DATE(\`date\`) BETWEEN ? AND ?
-       AND city IN (${cidades.map(() => '?').join(',')})
-     GROUP BY DATE(\`date\`)
-     ORDER BY dia
-  `
-
-  const t0 = Date.now()
-  const [rMes, rBase, rDim] = await Promise.all([
-    consultarErp<LinhaMes>(sqlMes, w.params),
-    consultarMaria<RowDataPacket & { dia: string; clientes: string | number }>(sqlBase, [
-      f.de,
-      f.ate,
-      ...cidades,
-    ]),
-    consultarErp<LinhaBase>(sqlBaseDim, w.params),
-  ])
-
-  // último dia MEDIDO de cada mês — a série vem ordenada, então o último a
-  // sobrescrever a chave é o maior dia daquele mês
-  const basePorMes = new Map<string, number>()
-  for (const r of rBase.rows) {
-    const dia = String(r.dia).slice(0, 10)
-    basePorMes.set(dia.slice(0, 7), Number(r.clientes))
-  }
-
-  const porMes: PontoMesHistorico[] = rMes.rows.map((r) => ({
-    mes: r.mes,
-    entrantes: r.entrantes,
-    clientes: r.clientes,
-    preventivas: r.preventivas,
-    baseClientes: basePorMes.get(r.mes) ?? null,
-  }))
-
-  const porBase: ItemBaseHistorico[] = rDim.rows
-    .map((r) => ({
-      base: r.base ?? '(sem base)',
-      entrantes: r.entrantes,
-      clientes: r.clientes,
-      preventivas: r.preventivas,
-    }))
-    .sort((a, b) => b.entrantes - a.entrantes)
-
-  return {
-    data: { porMes, porBase },
-    meta: {
-      apenasRegiao,
-      mesesSemBase: porMes.filter((p) => p.baseClientes === null).length,
-    },
-    ms: Date.now() - t0,
-  }
 }
 
 export type PontoEntrantesBase = {

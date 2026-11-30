@@ -6,6 +6,8 @@ import { buscarJson } from '@/lib/clienteHttp'
 import type { IdTela, Papel, Tela } from '@/config/telas'
 import { Icone, type NomeIcone } from '@/components/Icone'
 import { AbaIA } from './AbaIA'
+import { AbaSessoes } from './AbaSessoes'
+import { AbaHistorico } from './AbaHistorico'
 
 /**
  * Configurações — quem entra e o que cada um vê. Formato da casca Sebratel:
@@ -37,13 +39,19 @@ type Estado = {
 
 type Rascunho = { usuarios: UsuarioConfig[]; telas: MatrizTela[]; removidos: string[] }
 
-type Aba = 'usuarios' | 'telas' | 'ia'
+type Aba = 'usuarios' | 'telas' | 'ia' | 'sessoes' | 'historico'
 
 const ABAS: { id: Aba; rotulo: string; icone: NomeIcone }[] = [
   { id: 'usuarios', rotulo: 'Usuários e papéis', icone: 'pessoas' },
   { id: 'telas', rotulo: 'Acesso por tela', icone: 'tela' },
   { id: 'ia', rotulo: 'Provedor de IA', icone: 'ia' },
+  // as duas da Configurações da Instalação (30/11/2026)
+  { id: 'sessoes', rotulo: 'Sessões abertas', icone: 'cadeado' },
+  { id: 'historico', rotulo: 'Histórico', icone: 'relogio' },
 ]
+
+/** Abas que não editam o rascunho de acesso — sem a barra de Salvar. */
+const ABAS_SEM_RASCUNHO: readonly Aba[] = ['ia', 'sessoes', 'historico']
 
 const PAPEL_LABEL: Record<Papel, string> = { viewer: 'Visualizador', admin: 'Administrador' }
 
@@ -159,7 +167,7 @@ export function Conteudo({ email }: { email: string }) {
               {/* A aba de IA grava sozinha — ela lida com credencial, e
                   credencial não fica pendurada num rascunho que alguém pode
                   descartar sem querer. Por isso ela não tem a barra de Salvar. */}
-              {aba !== 'ia' && (
+              {!ABAS_SEM_RASCUNHO.includes(aba) && (
                 <BarraRascunho
                   pendentes={pendentes}
                   salvando={salvar.isPending}
@@ -181,6 +189,8 @@ export function Conteudo({ email }: { email: string }) {
                 />
               )}
               {aba === 'ia' && <AbaIA />}
+              {aba === 'sessoes' && <AbaSessoes />}
+              {aba === 'historico' && <AbaHistorico />}
             </>
           )}
         </div>

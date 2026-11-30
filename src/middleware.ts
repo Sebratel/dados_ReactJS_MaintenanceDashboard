@@ -178,6 +178,9 @@ export async function middleware(req: NextRequest) {
   }
 
   cabecalhos.set('x-usuario-email', resultado.claims.email)
+  // qual sessão (login) é esta — o runtime Node confere se foi derrubada
+  // (sessoesAbertas.ts); o Edge não lê o arquivo
+  cabecalhos.set('x-usuario-sessao', String(resultado.claims.authTime))
   cabecalhos.set('x-caminho', req.nextUrl.pathname)
 
   return NextResponse.next({ request: { headers: cabecalhos } })

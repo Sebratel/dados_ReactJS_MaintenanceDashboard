@@ -31,6 +31,12 @@ export function diretorioDados(): string {
 
 export const ARQUIVO_ACESSO = () => join(diretorioDados(), 'acesso.json')
 export const ARQUIVO_IA = () => join(diretorioDados(), 'ia.json')
+/** "Meu filtro" de cada pessoa — ver server/filtroSalvo.ts */
+export const ARQUIVO_FILTROS = () => join(diretorioDados(), 'filtros-salvos.json')
+/** sessões abertas e derrubadas — ver server/auth/sessoesAbertas.ts */
+export const ARQUIVO_SESSOES = () => join(diretorioDados(), 'sessoes.json')
+/** histórico de alterações da Configurações — ver server/historicoConfig.ts */
+export const ARQUIVO_HISTORICO = () => join(diretorioDados(), 'historico-config.json')
 
 /**
  * Lê um JSON, devolvendo o padrão quando o arquivo não existe ou está ilegível.

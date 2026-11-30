@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { verificarIdToken } from '@/server/auth/firebaseToken'
 import { NOME_COOKIE, opcoesCookie, segundosAteVencer } from '@/server/auth/sessao'
+import { ipDe, registrarSessao, sessaoDerrubada } from '@/server/auth/sessoesAbertas'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -77,6 +78,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ erro: 'token de login vencido' }, { status: 401 })
   }
 
+  /**
+   * Sessão derrubada pela Configurações: nem o login automático nem a
+   * renovação de hora em hora passam. Só um login NOVO no Google (outro
+   * `auth_time`) abre outra sessão — ver server/auth/sessoesAbertas.ts.
+   */
+  if (sessaoDerrubada(claims.email, claims.authTime)) {
+    console.warn(`[auth] sessão derrubada tentou renovar: ${claims.email}`)
+    const r = NextResponse.json(
+      { erro: 'sua sessão foi encerrada por um administrador', motivo: 'sessao-derrubada' },
+      { status: 401 }
+    )
+    r.cookies.set(NOME_COOKIE, '', opcoesCookie(0, false))
+    return r
+  }
+
+  registrarSessao({
+    email: claims.email,
+    authTime: claims.authTime,
+    ip: ipDe(req.headers),
+    vence: claims.exp,
+  })
   console.info(`[auth] sessão aberta: ${claims.email}`)
 
   const r = NextResponse.json({

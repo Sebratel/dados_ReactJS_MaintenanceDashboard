@@ -4,6 +4,8 @@ import { headers } from 'next/headers'
 import { podeAbrir, resolverAcesso, type AlvoPagina } from '@/server/auth/acesso'
 import { TELAS } from '@/config/telas'
 import { SemAcesso } from './SemAcesso'
+import { ipDe, sessaoDerrubada, tocarSessao } from '@/server/auth/sessoesAbertas'
+import { SessaoEncerrada } from './SessaoEncerrada'
 
 /**
  * O portão de AUTORIZAÇÃO de cada página — o item Z de docs/06, resolvido.
@@ -39,7 +41,15 @@ export async function PaginaProtegida({
   children: React.ReactNode
 }) {
   // Escrito pelo middleware DEPOIS de apagar o que veio de fora — ver middleware.ts.
-  const email = (await headers()).get('x-usuario-email') ?? ''
+  const h = await headers()
+  const email = h.get('x-usuario-email') ?? ''
+
+  // Sessão derrubada na Configurações: a tela não abre, e o cliente vai ao
+  // login com o aviso (ver server/auth/sessoesAbertas.ts).
+  const authTime = Number(h.get('x-usuario-sessao') ?? 0) || 0
+  if (sessaoDerrubada(email, authTime)) return <SessaoEncerrada />
+  tocarSessao(email, authTime, ipDe(h))
+
   const acesso = resolverAcesso(email)
 
   if (!podeAbrir(acesso, tela)) {

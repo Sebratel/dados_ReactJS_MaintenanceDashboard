@@ -172,6 +172,12 @@ export type ClaimsFirebase = {
   foto?: string
   /** vencimento do token, em segundos desde a época — governa o prazo do cookie */
   exp: number
+  /**
+   * Quando a pessoa fez o login no Google (segundos). NÃO muda na renovação de
+   * hora em hora, só num login novo — por isso identifica a SESSÃO daquele
+   * navegador (ver server/auth/sessoesAbertas.ts). 0 se o token não trouxer.
+   */
+  authTime: number
 }
 
 export type FalhaSessao =
@@ -268,6 +274,7 @@ export async function verificarIdToken(token: string): Promise<ResultadoVerifica
       nome: typeof dados.name === 'string' ? dados.name : undefined,
       foto: typeof dados.picture === 'string' ? dados.picture : undefined,
       exp,
+      authTime: Number(dados.auth_time ?? 0) || 0,
     },
   }
 }
