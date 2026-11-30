@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { CLASSE_REC_POR_CODIGO, cumpreClasseRec, parsearFiltros, type CodigoClasseRec } from '@/lib/filtros'
 import { useRecorrencia } from '@/lib/useIndicador'
 import { Painel } from '@/components/Painel'
-import { LinkHistorico } from '@/components/LinkHistorico'
+import { LinkSobreBase } from '@/components/LinkSobreBase'
 import { StatTile } from '@/components/kpi/StatTile'
 import { Kpis } from '@/components/kpi/Kpis'
 import { RankingSimples } from '@/components/charts/RankingSimples'
@@ -464,7 +464,7 @@ export function RecorrenciaConteudo() {
           titulo="Evolução mensal"
           classe="v-grafico"
           descricao="Só aparece quando o recorte cobre mais de um mês"
-          acoes={<LinkHistorico metrica="clientes" rotulo="% sobre a base" />}
+          acoes={<LinkSobreBase metrica="clientes" rotulo="% sobre a base" />}
           carregando={q.isLoading}
           erro={erro}
           tabela={{

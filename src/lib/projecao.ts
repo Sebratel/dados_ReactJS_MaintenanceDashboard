@@ -90,3 +90,27 @@ export function projetarMes(
     diasDoMes,
   }
 }
+
+/**
+ * Quantos meses o período [de, ate] cobre, com mês parcial em fração:
+ * 01/01–30/11 = 11; 01/11–15/11 = 0,5; 31/10–29/11 = 1/31 + 29/30 ≈ 1.
+ */
+export function mesesFracionados(de: string, ate: string): number {
+  let total = 0
+  let [a, m] = de.slice(0, 7).split('-').map(Number) as [number, number]
+  const pad = (n: number) => String(n).padStart(2, '0')
+  for (;;) {
+    const mes = `${a}-${pad(m)}`
+    if (mes > ate.slice(0, 7)) break
+    const diasMes = new Date(a, m, 0).getDate()
+    const ini = de > `${mes}-01` ? Number(de.slice(8, 10)) : 1
+    const fim = ate < `${mes}-${pad(diasMes)}` ? Number(ate.slice(8, 10)) : diasMes
+    total += (fim - ini + 1) / diasMes
+    m++
+    if (m > 12) {
+      m = 1
+      a++
+    }
+  }
+  return total
+}

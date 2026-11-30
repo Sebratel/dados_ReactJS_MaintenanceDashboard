@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { parsearFiltros } from '@/lib/filtros'
-import { projetarMes } from '@/lib/projecao'
+import { mesesFracionados, projetarMes } from '@/lib/projecao'
 import { agruparProdutividade } from '@/lib/agregarPeriodo'
 import {
   useCoeficiente,
@@ -146,7 +146,19 @@ export function VisaoExecutivaConteudo() {
   const baseClientes =
     [...(coef.data?.data ?? [])].reverse().find((p) => p.baseClientes !== null)?.baseClientes ??
     null
-  const taxaEntrantes = k && baseClientes ? k.protocolos / baseClientes : null
+  /**
+   * MÉDIA MENSAL quando o período passa de um mês — decisão da Manutenção em
+   * 30/11/2026. A taxa é mensal por natureza ("quantos % da base abrem chamado
+   * por mês"); somar o ano inteiro sobre a base dava 42% (37.559 ÷ 89.418), um
+   * número sem leitura. Agora: entrantes ÷ meses do período ÷ base do último
+   * dia medido → 3.414/mês ÷ 89.418 = 3,82% no ano corrente.
+   *
+   * Mês parcial conta como fração (dias no período ÷ dias do mês), para uma
+   * janela de 30 dias que cruza dois meses contar 1, não 2. Até um mês o
+   * divisor é 1: o cartão de um mês (inteiro ou parcial) é EXATAMENTE o de antes.
+   */
+  const mesesPeriodo = Math.max(1, mesesFracionados(filtros.de, filtros.ate))
+  const taxaEntrantes = k && baseClientes ? k.protocolos / mesesPeriodo / baseClientes : null
 
   /**
    * PROJEÇÃO DO MÊS — a regra inteira mora em `lib/projecao.ts`, com testes.
@@ -202,9 +214,13 @@ export function VisaoExecutivaConteudo() {
           subirEhRuim
           contexto={
             k && baseClientes
-              ? `${fmtInt(k.protocolos)} / ${fmtInt(baseClientes)} clientes${
-                  coef.data?.meta.apenasRegiao ? ' (região)' : ''
-                }`
+              ? mesesPeriodo > 1
+                ? `média mensal: ${fmtInt(Math.round(k.protocolos / mesesPeriodo))} / ${fmtInt(baseClientes)} clientes${
+                    coef.data?.meta.apenasRegiao ? ' (região)' : ''
+                  } · ${mesesPeriodo.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} meses`
+                : `${fmtInt(k.protocolos)} / ${fmtInt(baseClientes)} clientes${
+                    coef.data?.meta.apenasRegiao ? ' (região)' : ''
+                  }`
               : undefined
           }
         />

@@ -11,7 +11,7 @@ import { obterProdutividade } from './produtividade'
 import { obterRecorrencia } from './recorrencia'
 import { obterPreventivos } from './preventivos'
 import { obterOfensores } from './ofensores'
-import { obterEntrantesBase, obterHistorico } from './historico'
+import { obterEntrantesBase } from './historico'
 import { obterSerieProdutividade } from './serieProdutividade'
 import { obterPredicoes, obterRiscoAbertos } from './predicoes'
 import { obterAgendamento, obterDetalheAgendamento } from './agendamento'
@@ -28,8 +28,9 @@ const semRecorte = (_f: Filtros): Record<string, unknown> => ({})
  * substitui o refresh do modelo Power BI. Regra para escolher o valor: quanto
  * mais caro o SQL e mais lento o dado muda, maior o TTL.
  *
- * `produtividade` é o caso extremo — varredura de texto de ~5 s que só muda
- * quando o técnico fecha relato. TTL alto e revalidação em segundo plano.
+ * `produtividade` é o caso extremo — varredura de texto que passa de 50 s em
+ * 90 dias. O cache pesado é POR MÊS, lá dentro (produtividade.ts); aqui o TTL
+ * é curto.
  *
  * `recorte` diz quais filtros entram na CHAVE do cache. Sem ele entram todos,
  * que é o certo para quem obedece à barra. As Predições não obedecem (ver
@@ -77,19 +78,20 @@ export const INDICADORES = {
   opcoes: { tier: 1, cacheSegundos: 1800, fn: obterOpcoesFiltro },
   // eixo e granularidade não mudam a consulta (é sempre pelo dia agendado, e a
   // tela soma o diário): fora da chave, trocar "Dia" por "Mês" não refaz ~15 s
+  // O peso está nos meses, guardados lá dentro (24 h se fechado); aqui é só a
+  // soma em JS. TTL curto porque a resposta pode vir "calculando" e não pode
+  // ficar presa nesse estado (30/11/2026).
   produtividade: {
     tier: 1,
-    cacheSegundos: 600,
+    cacheSegundos: 30,
     fn: obterProdutividade,
     recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, ...resto }: Filtros) => resto,
   },
   recorrencia: { tier: 1, cacheSegundos: 600, fn: obterRecorrencia },
   preventivos: { tier: 1, cacheSegundos: 600, fn: obterPreventivos },
   ofensores: { tier: 1, cacheSegundos: 600, fn: obterOfensores },
-  // série mensal + base de clientes: o dado muda uma vez por dia (a carga
-  // do Data Hub), então TTL alto não esconde nada de ninguém
-  historico: { tier: 1, cacheSegundos: 900, fn: obterHistorico },
-  // a mesma série do Histórico na granularidade da barra (Executivo)
+  // série sobre a base de clientes na granularidade da barra (Executivo); o
+  // dado muda uma vez por dia (a carga do Data Hub)
   entrantesBase: { tier: 1, cacheSegundos: 300, fn: obterEntrantesBase },
   // Produtividade mês a mês: cada mês já fica guardado lá dentro (24 h se
   // fechado), então aqui o TTL é curto — a resposta pode vir parcial enquanto

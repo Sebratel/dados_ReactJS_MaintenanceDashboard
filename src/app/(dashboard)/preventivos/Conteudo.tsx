@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { GRANULARIDADES, idadeMaximaDias, parsearFiltros } from '@/lib/filtros'
 import { useCoeficiente, usePreventivos } from '@/lib/useIndicador'
 import { Painel } from '@/components/Painel'
-import { LinkHistorico } from '@/components/LinkHistorico'
+import { LinkSobreBase } from '@/components/LinkSobreBase'
 import { StatTile } from '@/components/kpi/StatTile'
 import { Kpis } from '@/components/kpi/Kpis'
 import { RankingSimples } from '@/components/charts/RankingSimples'
@@ -212,7 +212,7 @@ export function PreventivosConteudo() {
           titulo={`Preventivas abertas por ${GRANULARIDADES[filtros.granularidade].label.toLowerCase()}`}
           classe="v-grafico"
           descricao="Volume de protocolos preventivos criados — o tooltip traz a reincidência do período"
-          acoes={<LinkHistorico metrica="preventivas" rotulo="% sobre a base" />}
+          acoes={<LinkSobreBase metrica="preventivas" rotulo="% sobre a base" />}
           carregando={q.isLoading}
           erro={erro}
           tabela={{

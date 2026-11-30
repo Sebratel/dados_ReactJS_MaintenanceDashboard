@@ -9,6 +9,8 @@ import {
   type GrupoImprodutividade,
 } from '@/config/regras-negocio'
 import type { Filtros } from '@/lib/filtros'
+import { chaveDe, emCalculo, espiar, memoizar } from '@/server/cache'
+import { gravarCompartilhado, lerCompartilhado } from '@/server/cacheCompartilhado'
 
 /**
  * Produtividade de campo (docs/01 §4). Conferido contra o Power BI atual.
@@ -213,7 +215,13 @@ export type ResultadoProdutividade = {
     porCatalogo: ItemCatalogo[]
     motivos: ItemMotivo[]
   }
-  meta: { linhasMatriz: number }
+  meta: {
+    linhasMatriz: number
+    /** meses ainda sendo calculados — com algum aqui, `data` vem vazio */
+    pendentes: string[]
+    /** meses que estouraram o tempo do ERP; nova tentativa em 10 min */
+    falharam: string[]
+  }
   ms: number
 }
 
@@ -257,7 +265,11 @@ function acumular(
   if (l.conta_sem_acao) m.semAcao += n
 }
 
-export async function obterProdutividade(f: Filtros): Promise<ResultadoProdutividade> {
+/**
+ * A MATRIZ DE UM RECORTE — uma consulta ao ERP. Quem chama é `linhasDoMes`,
+ * sempre com no máximo um mês: ver "POR QUE MÊS A MÊS" em `obterProdutividade`.
+ */
+async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
   const params: unknown[] = []
   const p = (v: unknown) => `$${params.push(v)}`
 
@@ -584,7 +596,125 @@ export async function obterProdutividade(f: Filtros): Promise<ResultadoProdutivi
       FROM matriz WHERE auxiliar IS NOT NULL
      GROUP BY 1, dia, auxiliar, base, catalogo, instalado, improdutiva, motivo, conta_sem_acao`
 
-  const { rows, ms } = await consultarErp<LinhaMatriz>(sql, params)
+  const { rows } = await consultarErp<LinhaMatriz>(sql, params)
+  return rows
+}
+
+export type Fatia = { mes: string; de: string; ate: string; fechado: boolean }
+
+/** Corta [de, ate] em pedaços de no máximo um mês civil. */
+export function fatiarPorMes(de: string, ate: string, hoje: string): Fatia[] {
+  const fatias: Fatia[] = []
+  let [a, m] = de.slice(0, 7).split('-').map(Number) as [number, number]
+  const pad = (n: number) => String(n).padStart(2, '0')
+  for (;;) {
+    const mes = `${a}-${pad(m)}`
+    if (mes > ate.slice(0, 7)) break
+    const ultimoDia = `${mes}-${pad(new Date(a, m, 0).getDate())}`
+    fatias.push({
+      mes,
+      de: de > `${mes}-01` ? de : `${mes}-01`,
+      ate: ate < ultimoDia ? ate : ultimoDia,
+      fechado: ultimoDia < hoje,
+    })
+    m++
+    if (m > 12) {
+      m = 1
+      a++
+    }
+  }
+  return fatias
+}
+
+const TTL_MES_FECHADO = 86_400
+const TTL_MES_ABERTO = 600
+const ESPERA_APOS_FALHA_MS = 10 * 60_000
+/** meses frios calculados UM de cada vez: a réplica não aguenta três varreduras juntas */
+let fila: Promise<unknown> = Promise.resolve()
+const falhouEm = new Map<string, number>()
+
+/** só os filtros que `consultarMatriz` lê entram na chave */
+function chaveLinhas(f: Filtros, fatia: Fatia) {
+  return chaveDe('produtividade-linhas', {
+    de: fatia.de,
+    ate: fatia.ate,
+    base: f.base,
+    tipo: f.tipo,
+    cidade: f.cidade,
+    catalogo: f.catalogo,
+    tecnico: f.tecnico,
+    equipe: f.equipe,
+    categoria2: f.categoria2,
+  })
+}
+
+async function linhasDoMes(f: Filtros, fatia: Fatia, chave: string): Promise<LinhaMatriz[]> {
+  const ttl = fatia.fechado ? TTL_MES_FECHADO : TTL_MES_ABERTO
+  const r = await memoizar(chave, ttl, async () => {
+    const doRedis = await lerCompartilhado<LinhaMatriz[]>(chave)
+    if (doRedis) return doRedis
+    const linhas = await consultarMatriz({ ...f, de: fatia.de, ate: fatia.ate })
+    void gravarCompartilhado(chave, linhas, ttl)
+    return linhas
+  })
+  return r.valor
+}
+
+/**
+ * POR QUE MÊS A MÊS (30/11/2026). Numa consulta só, 90 dias não carregavam: a
+ * busca de `'%IMPROD%'` lê o texto de cada relato do período numa tabela de
+ * 8,6 milhões de linhas (~10 GB). Medido hoje: 5 s para novembro (já em
+ * memória no banco) e 53 s para set–nov (setembro e outubro vêm do disco) —
+ * somado ao resto passava dos 60 s do `statement_timeout` e a tela dava erro.
+ *
+ * O NÚMERO NÃO MUDA: a matriz é agrupada por DIA (visita = protocolo × dia),
+ * então nenhuma linha cruza a virada do mês e juntar os meses é exatamente a
+ * consulta inteira. Conferido na mesma data contra a consulta única.
+ *
+ * Mês fechado fica guardado 24 h (memória + Redis); o mês corrente, 10 min.
+ * Com mais de um mês frio, a resposta volta com `pendentes` e a tela fica em
+ * "calculando" até completar — não mostra total parcial, que seria um número
+ * errado com cara de certo. Mesmo desenho do `serieProdutividade`.
+ */
+export async function obterProdutividade(f: Filtros): Promise<ResultadoProdutividade> {
+  const t0 = Date.now()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const d = new Date()
+  const hoje = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const fatias = fatiarPorMes(f.de, f.ate, hoje).map((fatia) => ({ fatia, chave: chaveLinhas(f, fatia) }))
+  const faltando = fatias.filter((x) => espiar(x.chave) === undefined)
+
+  if (faltando.length <= 1) {
+    const partes = await Promise.all(fatias.map((x) => linhasDoMes(f, x.fatia, x.chave)))
+    return montarResultado(partes.flat(), Date.now() - t0, [], [])
+  }
+
+  const agora = Date.now()
+  const emEspera = faltando.filter((x) => agora - (falhouEm.get(x.chave) ?? 0) < ESPERA_APOS_FALHA_MS)
+  for (const x of faltando) {
+    if (emCalculo(x.chave) || emEspera.includes(x)) continue
+    fila = fila
+      .then(() => linhasDoMes(f, x.fatia, x.chave))
+      .then(() => falhouEm.delete(x.chave))
+      .catch((e) => {
+        falhouEm.set(x.chave, Date.now())
+        console.error(`[produtividade] ${x.fatia.mes}:`, e instanceof Error ? e.message : e)
+      })
+  }
+  return montarResultado(
+    [],
+    Date.now() - t0,
+    faltando.map((x) => x.fatia.mes),
+    emEspera.map((x) => x.fatia.mes)
+  )
+}
+
+function montarResultado(
+  rows: LinhaMatriz[],
+  ms: number,
+  pendentes: string[],
+  falharam: string[]
+): ResultadoProdutividade {
 
   // -- rollups em JS -------------------------------------------------------
   // Uma unica varredura no banco alimenta todos os cortes. Rodar cinco queries
@@ -770,7 +900,7 @@ export async function obterProdutividade(f: Filtros): Promise<ResultadoProdutivi
       porCatalogo,
       motivos,
     },
-    meta: { linhasMatriz: rows.length },
+    meta: { linhasMatriz: rows.length, pendentes, falharam },
     ms,
   }
 }

@@ -35,6 +35,16 @@ const nextConfig: NextConfig = {
     // as queries do ERP podem levar segundos; o padrão de 30s é curto para o Tier 2
     proxyTimeout: 120_000,
   },
+  /**
+   * A tela Histórico saiu em 30/11/2026: o Executivo já tinha o mesmo painel
+   * ("… sobre a base de clientes", mesmas métricas e mais o Total) e o "por
+   * base" está na Operação. Endereço salvo cai no Executivo; a query (recorte e
+   * `metrica`) vai junto automaticamente. Temporário (307) de propósito: se a
+   * tela voltar um dia, nenhum navegador terá guardado o desvio.
+   */
+  async redirects() {
+    return [{ source: '/historico', destination: '/', permanent: false }]
+  },
 }
 
 export default nextConfig

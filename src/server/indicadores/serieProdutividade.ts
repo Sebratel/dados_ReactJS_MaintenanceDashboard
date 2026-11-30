@@ -1,7 +1,7 @@
 import type { Filtros } from '@/lib/filtros'
 import { chaveDe, emCalculo, espiar, memoizar } from '@/server/cache'
 import { gravarCompartilhado, lerCompartilhado } from '@/server/cacheCompartilhado'
-import { obterProdutividade, type PontoProdutividadeDia } from './produtividade'
+import { fatiarPorMes, obterProdutividade, type Fatia, type PontoProdutividadeDia } from './produtividade'
 
 export type ResultadoSerieProdutividade = {
   data: { porDia: PontoProdutividadeDia[] }
@@ -15,34 +15,8 @@ export type ResultadoSerieProdutividade = {
   ms: number
 }
 
-type Fatia = { mes: string; de: string; ate: string; fechado: boolean }
-
 const TTL_MES_FECHADO = 86_400
 const TTL_MES_ABERTO = 600
-
-/** Os meses do recorte, cada um cortado pelas bordas do período pedido. */
-function fatiarPorMes(de: string, ate: string, hoje: string): Fatia[] {
-  const fatias: Fatia[] = []
-  let [a, m] = de.slice(0, 7).split('-').map(Number) as [number, number]
-  const pad = (n: number) => String(n).padStart(2, '0')
-  for (;;) {
-    const mes = `${a}-${pad(m)}`
-    if (mes > ate.slice(0, 7)) break
-    const ultimoDia = `${mes}-${pad(new Date(a, m, 0).getDate())}`
-    fatias.push({
-      mes,
-      de: de > `${mes}-01` ? de : `${mes}-01`,
-      ate: ate < ultimoDia ? ate : ultimoDia,
-      fechado: ultimoDia < hoje,
-    })
-    m++
-    if (m > 12) {
-      m = 1
-      a++
-    }
-  }
-  return fatias
-}
 
 /** O que muda o resultado da Produtividade: tudo menos eixo, granularidade e os locais. */
 function recorteProdutividade(f: Filtros): Filtros {

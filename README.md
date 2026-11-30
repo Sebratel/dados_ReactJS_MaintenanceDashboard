@@ -138,7 +138,6 @@ src/
 | `/recorrencia` | Clientes recorrentes + Indicadores Recorrência + Clientes reincidentes | ✅ |
 | `/preventivos` | Preventivos (qualidade da ação preventiva) | ✅ |
 | `/ofensores` | Ofensores (reparo atual × anterior, técnicos ofensores) | ✅ |
-| `/historico` | Séries mensais sobre a base de clientes (Campo, Recorrência, Preventivos) | ✅ |
 | `/predicoes` | — (não existe no Power BI) | ✅ previsões; não obedece aos filtros |
 | `/protocolos` | Indicadores Manutenção (grid detalhado + export) | ✅ |
 | `/configuracoes` | — (não existe no Power BI) | ✅ só admin: usuários e matriz de acesso |

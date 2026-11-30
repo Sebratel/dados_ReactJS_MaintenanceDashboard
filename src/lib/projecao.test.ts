@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { projetarMes, type PontoDiario } from './projecao'
+import { mesesFracionados, projetarMes, type PontoDiario } from './projecao'
 
 /**
  * A projeção é um número de tela executiva, e o equivalente do Power BI já se
@@ -86,5 +86,28 @@ describe('projetarMes', () => {
     const p = projetarMes(pontos, '2026-10-01', '2026-10-15', '2026-10-15')
     expect(p!.diasCompletos).toBe(14)
     expect(p!.mediaDiaria).toBe(100)
+  })
+})
+
+/**
+ * O divisor do cartão "Entrantes / base" do Executivo (30/11/2026): até um
+ * mês o cartão não pode mudar, e uma janela de 30 dias não pode virar 2 meses.
+ */
+describe('mesesFracionados', () => {
+  it('ano corrente até 30/11 são 11 meses', () => {
+    expect(mesesFracionados('2026-01-01', '2026-11-30')).toBeCloseTo(11)
+  })
+  it('um mês inteiro é 1', () => {
+    expect(mesesFracionados('2026-11-01', '2026-11-30')).toBeCloseTo(1)
+    expect(mesesFracionados('2026-02-01', '2026-02-28')).toBeCloseTo(1)
+  })
+  it('meio mês é 0,5 (o cartão usa no mínimo 1)', () => {
+    expect(mesesFracionados('2026-11-01', '2026-11-15')).toBeCloseTo(0.5)
+  })
+  it('30 dias cruzando a virada contam ~1, não 2', () => {
+    expect(mesesFracionados('2026-10-31', '2026-11-29')).toBeCloseTo(1 / 31 + 29 / 30)
+  })
+  it('atravessa a virada do ano', () => {
+    expect(mesesFracionados('2025-12-01', '2026-01-31')).toBeCloseTo(2)
   })
 })

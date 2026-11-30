@@ -44,10 +44,25 @@ export function ProdutividadeConteudo() {
   const [abonados, setAbonados] = useState<Set<string>>(new Set())
 
   const q = useProdutividade(filtros)
-  const d = q.data?.data
+  // com mês pendente o servidor devolve `data` vazio: não é zero, é "ainda não"
+  const d = (q.data?.meta.pendentes?.length ?? 0) > 0 ? undefined : q.data?.data
   const t = d?.total
 
-  const erro = q.error ? String(q.error.message) : null
+  /*
+   * Cada mês é calculado à parte no servidor (ver "POR QUE MÊS A MÊS" em
+   * produtividade.ts). Enquanto falta algum, a tela fica em "carregando" — um
+   * total sem setembro pareceria certo e não seria.
+   */
+  const pendentes = q.data?.meta.pendentes ?? []
+  const falharam = q.data?.meta.falharam ?? []
+  const carregando = q.isLoading || (pendentes.length > 0 && falharam.length === 0)
+  const fmtMes = (mes: string) => `${mes.slice(5, 7)}/${mes.slice(0, 4)}`
+
+  const erro = q.error
+    ? String(q.error.message)
+    : falharam.length
+      ? `O ERP não respondeu a tempo para ${falharam.map(fmtMes).join(', ')} — nova tentativa automática em até 10 min.`
+      : null
 
   /**
    * A série respeita a granularidade da barra (pedido da Manutenção em
@@ -72,7 +87,9 @@ export function ProdutividadeConteudo() {
       }
     })
   }, [d?.porDia, g])
-  const nota = q.data
+  const nota = pendentes.length
+    ? `Calculando ${pendentes.map(fmtMes).join(', ')} — a primeira vez de cada mês leva até 1 min; a tela completa sozinha.`
+    : q.data
     ? `${fmtInt(q.data.meta.linhasMatriz)} combinações · consulta em ${fmtInt(q.data.meta.ms)} ms · ${
         q.data.meta.cache === 'miss' ? 'consultado agora' : `cache de ${fmtData(q.data.meta.geradoEm.slice(0, 10))}`
       }`
@@ -177,35 +194,35 @@ export function ProdutividadeConteudo() {
       <Kpis rotulo="Indicadores de produtividade de campo">
         <StatTile
           rotulo="Assertividade de campo"
-          valor={q.isLoading ? '…' : fmtFracaoPct(t?.assertividadeCampo, 1)}
+          valor={carregando ? '…' : fmtFracaoPct(t?.assertividadeCampo, 1)}
           contexto="produtivo ÷ visitas reais"
           destaque
         />
         <StatTile
           rotulo="Assertividade de visita"
-          valor={q.isLoading ? '…' : fmtFracaoPct(t?.assertividadeVisita, 1)}
+          valor={carregando ? '…' : fmtFracaoPct(t?.assertividadeVisita, 1)}
           contexto="inclui “sem ação” no total"
         />
         <StatTile
           rotulo="Produtivos"
-          valor={q.isLoading ? '…' : fmtInt(t?.produtivo)}
+          valor={carregando ? '…' : fmtInt(t?.produtivo)}
           contexto="encerrou no dia da visita"
         />
         <StatTile
           rotulo="Visitas improdutivas"
-          valor={q.isLoading ? '…' : fmtInt(t?.improdutivo)}
+          valor={carregando ? '…' : fmtInt(t?.improdutivo)}
           contexto="conta mesmo em dia produtivo"
           subirEhRuim
         />
         <StatTile
           rotulo="Sem ação"
-          valor={q.isLoading ? '…' : fmtInt(t?.semAcao)}
+          valor={carregando ? '…' : fmtInt(t?.semAcao)}
           contexto="agendado, nenhum desfecho"
           subirEhRuim
         />
         <StatTile
           rotulo="Média diária produtivos"
-          valor={q.isLoading ? '…' : fmtDec(t?.mediaReparosTime)}
+          valor={carregando ? '…' : fmtDec(t?.mediaReparosTime)}
           /*
             O DENOMINADOR FICA NO CARTÃO DE PROPÓSITO — é o que torna o número
             auditável sem abrir o código, e é o que separa esta medida da
@@ -232,7 +249,7 @@ export function ProdutividadeConteudo() {
         <StatTile
           rotulo="Registro da dupla"
           valor={
-            q.isLoading || !t
+            carregando || !t
               ? '…'
               : fmtFracaoPct(
                   t.totalVisitas > 0 ? t.visitasComRegistro / t.totalVisitas : null,
@@ -261,7 +278,7 @@ export function ProdutividadeConteudo() {
         titulo={`Desfecho das visitas por ${NOME_PERIODO[g]}`}
         classe="v-grafico"
         descricao={`Total da barra = visitas do ${NOME_PERIODO[g]}. A fatia vermelha é o que se perdeu.`}
-        carregando={q.isLoading}
+        carregando={carregando}
         erro={erro}
         nota={nota}
         tabela={{
@@ -290,7 +307,7 @@ export function ProdutividadeConteudo() {
         titulo={`Assertividade de campo por ${NOME_PERIODO[g]}`}
         classe="v-tabela"
         descricao="Mesmo eixo X do painel acima — painel separado porque taxa e contagem não compartilham escala. Fora do dia, a taxa sai da soma do período, não da média das diárias."
-        carregando={q.isLoading}
+        carregando={carregando}
         erro={erro}
         tabela={{
           colunas: [
@@ -368,7 +385,7 @@ export function ProdutividadeConteudo() {
               ? `Ordenado por assertividade, ${decrescente ? 'maior → menor' : 'menor → maior'} — é o próprio rótulo à direita. Barra = volume e mix.`
               : `Ordenado por visitas perdidas, ${decrescente ? 'maior → menor' : 'menor → maior'} — a fatia vermelha. O rótulo à direita traz quantas foram, e a assertividade ao lado.`
         }
-        carregando={q.isLoading}
+        carregando={carregando}
         erro={erro}
         nota={
           <>
@@ -479,7 +496,7 @@ export function ProdutividadeConteudo() {
           titulo="Motivos de improdutividade"
           classe="v-meia"
           descricao="Código do relato do técnico, traduzido pelo catálogo"
-          carregando={q.isLoading}
+          carregando={carregando}
           erro={erro}
           nota="Só entra o relato com a classificação inserida (MAN.xxx / INST.xxx — IMPROD). Nota de campo sem esse código, mesmo mencionando 'improdutivo' no texto, não conta — decisão da Manutenção em 03/09/2026, para não presumir visita perdida."
           tabela={{
@@ -515,7 +532,7 @@ export function ProdutividadeConteudo() {
           titulo="Por base"
           classe="v-meia"
           descricao="Base real da agenda de campo, incluindo a trilha"
-          carregando={q.isLoading}
+          carregando={carregando}
           erro={erro}
           tabela={{
             colunas: [
@@ -554,7 +571,7 @@ export function ProdutividadeConteudo() {
         titulo="Por catálogo de serviço"
         classe="v-grafico"
         descricao="Reparo × Tecnologia — este é o corte que realmente separa a operação de campo"
-        carregando={q.isLoading}
+        carregando={carregando}
         erro={erro}
         nota={
           <>
