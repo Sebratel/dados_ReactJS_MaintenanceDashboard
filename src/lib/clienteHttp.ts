@@ -18,14 +18,30 @@ import { authAtual } from './firebaseCliente'
 
 /** Grava o token atual no cookie de sessão do servidor. */
 export async function gravarSessao(user: User, forcarRenovacao = false): Promise<boolean> {
+  return (await gravarSessaoDetalhada(user, forcarRenovacao)).ok
+}
+
+/**
+ * O mesmo, dizendo POR QUE foi recusado. `sessao-derrubada` (Configurações →
+ * Sessões abertas) não é rede nem conta errada: é para ir ao login com aviso.
+ */
+export async function gravarSessaoDetalhada(
+  user: User,
+  forcarRenovacao = false
+): Promise<{ ok: boolean; motivo: string | null }> {
   const idToken = await user.getIdToken(forcarRenovacao)
   const r = await fetch('/api/auth/sessao', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ idToken }),
   })
-  return r.ok
+  if (r.ok) return { ok: true, motivo: null }
+  const corpo = (await r.json().catch(() => null)) as { motivo?: string } | null
+  return { ok: false, motivo: corpo?.motivo ?? null }
 }
+
+/** Uma saída por carga de página: a primeira razão é a que vale na tela de login. */
+let encerrando = false
 
 /**
  * Encerra a sessão e manda para o login dizendo por quê.
@@ -34,7 +50,9 @@ export async function gravarSessao(user: User, forcarRenovacao = false): Promise
  * conferência é devolvido a um formulário sem explicação e conclui que o
  * dashboard quebrou — em vez de ler "sua sessão expirou, entre de novo".
  */
-export async function encerrarSessao(motivo: 'expirada' | 'saiu'): Promise<void> {
+export async function encerrarSessao(motivo: 'expirada' | 'saiu' | 'derrubada'): Promise<void> {
+  if (encerrando) return
+  encerrando = true
   try {
     await fetch('/api/auth/sessao', { method: 'DELETE' })
   } catch {
@@ -49,7 +67,7 @@ export async function encerrarSessao(motivo: 'expirada' | 'saiu'): Promise<void>
   const destino =
     motivo === 'expirada'
       ? `/login?motivo=expirada&destino=${encodeURIComponent(location.pathname + location.search)}`
-      : '/login?motivo=saiu'
+      : `/login?motivo=${motivo}`
   location.assign(destino)
 }
 
@@ -66,7 +84,10 @@ function renovarSessao(): Promise<boolean> {
     if (!user) return false
     // `true` força ir ao Google buscar token novo em vez de devolver o de
     // memória — que é justamente o que acabou de ser recusado.
-    return await gravarSessao(user, true)
+    const r = await gravarSessaoDetalhada(user, true)
+    // derrubada na Configurações: renovar não adianta, só um login novo
+    if (r.motivo === 'sessao-derrubada') await encerrarSessao('derrubada')
+    return r.ok
   })()
     .catch(() => false)
     .finally(() => {

@@ -8,6 +8,7 @@ import {
   listarModelos,
   salvarConfig,
 } from '@/server/ia/registro'
+import { registrarEventos } from '@/server/historicoConfig'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -77,6 +78,12 @@ export async function PUT(req: NextRequest) {
       { tipo: corpo.tipo, modelo: corpo.modelo, chave: corpo.chave, baseUrl: corpo.baseUrl || null },
       guarda.acesso.email
     )
+    // a chave NUNCA vai para o histórico — só o fato de ter sido trocada
+    registrarEventos(guarda.acesso.email, [
+      {
+        texto: `salvou o provedor de IA (${corpo.tipo} · ${corpo.modelo}${corpo.chave ? ' · chave nova' : ''})`,
+      },
+    ])
     console.info(`[config/ia] provedor alterado por ${guarda.acesso.email}`)
     return NextResponse.json(lerConfigPublica())
   } catch (e) {
@@ -91,6 +98,7 @@ export async function DELETE(req: NextRequest) {
 
   try {
     apagarConfig()
+    registrarEventos(guarda.acesso.email, [{ texto: 'removeu o provedor de IA' }])
     console.info(`[config/ia] provedor removido por ${guarda.acesso.email}`)
     return NextResponse.json(lerConfigPublica())
   } catch (e) {

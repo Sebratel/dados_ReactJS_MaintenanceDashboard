@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { TELAS_POR_INDICADOR, type IdTela } from '@/config/telas'
 import { resolverAcesso, type Acesso } from './acesso'
+import { ipDe, sessaoDerrubada, tocarSessao } from './sessoesAbertas'
 
 /**
  * A guarda das rotas de API.
@@ -45,6 +46,21 @@ function negar(motivo: string): Negado {
 export async function exigirSessao(req: Request): Promise<Autorizado | Negado> {
   const email = req.headers.get('x-usuario-email')
   if (!email) return semIdentidade()
+
+  // Derrubada na Configurações: 401 com o motivo. O cliente tenta renovar, a
+  // renovação também é recusada, e ele vai ao login com o aviso (clienteHttp).
+  const authTime = Number(req.headers.get('x-usuario-sessao') ?? 0) || 0
+  if (sessaoDerrubada(email, authTime)) {
+    return {
+      ok: false,
+      resposta: NextResponse.json(
+        { erro: 'sua sessão foi encerrada por um administrador', motivo: 'sessao-derrubada' },
+        { status: 401, headers: { 'cache-control': 'no-store' } }
+      ),
+    }
+  }
+  tocarSessao(email, authTime, ipDe(req.headers))
+
   return { ok: true, acesso: await resolverAcesso(email) }
 }
 

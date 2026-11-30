@@ -11,6 +11,7 @@ import {
   adminsDoAmbiente,
 } from '@/server/auth/acesso'
 import { podeGravar } from '@/server/armazenamento'
+import { descreverMudancasAcesso, registrarEventos } from '@/server/historicoConfig'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -124,6 +125,9 @@ export async function PUT(req: NextRequest) {
     )
   }
 
+  const fotoAcesso = () => ({ usuarios: listarUsuarios(), telas: lerMatriz() })
+  const antes = fotoAcesso()
+
   try {
     for (const email of removidos) removerUsuario(email)
     for (const u of corpo.usuarios) {
@@ -132,6 +136,10 @@ export async function PUT(req: NextRequest) {
     }
     for (const t of corpo.telas) salvarTela(t.tela, t.modo, t.emails, quem)
 
+    registrarEventos(
+      quem,
+      descreverMudancasAcesso(antes, fotoAcesso(), (id) => TELAS.find((t) => t.id === id)?.rotulo ?? id)
+    )
     console.info(`[config/acesso] alterado por ${quem}`)
     return NextResponse.json(estadoAtual())
   } catch (e) {
