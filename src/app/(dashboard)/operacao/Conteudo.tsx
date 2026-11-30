@@ -25,6 +25,8 @@ export function OperacaoConteudo() {
 
   const serie = useSerie(filtros)
   const principal = useRanking(filtros, dimPrincipal, 15)
+  // mesma chamada que o Executivo fazia (limite 8): reaproveita o cache
+  const cidades = useRanking(filtros, 'cidade', 8)
 
   return (
     <div className="pagina">
@@ -59,6 +61,36 @@ export function OperacaoConteudo() {
             comZoom={serie.data.data.length > 45}
           />
         )}
+      </Painel>
+
+      {/*
+        Cidades ao lado da dimensão principal — veio do Executivo em
+        26/11/2026. Um terço basta: são 6 a 8 cidades, e o bairro (padrão da
+        dimensão principal) é a lista longa.
+      */}
+      <div className="faixa terco">
+      <Painel
+        titulo="Protocolos por cidade"
+        classe="v-tabela"
+        descricao={cidades.data ? `Total ${fmtInt(cidades.data.meta.total)}` : undefined}
+        carregando={cidades.isLoading}
+        erro={cidades.error ? String(cidades.error.message) : null}
+        tabela={{
+          colunas: [
+            { chave: 'rotulo', rotulo: 'Cidade' },
+            { chave: 'protocolos', rotulo: 'Protocolos', alinhar: 'dir' },
+            { chave: 'share', rotulo: 'Share', alinhar: 'dir' },
+            { chave: 'mttr', rotulo: 'MTTR', alinhar: 'dir' },
+          ],
+          linhas: (cidades.data?.data ?? []).map((d) => ({
+            rotulo: d.rotulo,
+            protocolos: fmtInt(d.protocolos),
+            share: fmtFracaoPct(d.share, 1),
+            mttr: fmtHoras(d.mttrHoras),
+          })),
+        }}
+      >
+        {cidades.data && <RankingBarras dados={cidades.data.data} />}
       </Painel>
 
       {/* dimensão principal, trocável — substitui os "REPAROS ABERTOS - VISÃO X" */}
@@ -101,6 +133,7 @@ export function OperacaoConteudo() {
       >
         {principal.data && <RankingBarras dados={principal.data.data} />}
       </Painel>
+      </div>
 
       <div className="faixa tres">
         {BLOCOS.map((b) => (

@@ -3,15 +3,18 @@ import { obterKpis } from './kpis'
 import { obterMtta } from './mtta'
 import { obterSerie } from './serie'
 import { obterRanking } from './ranking'
-import { obterHeatmap } from './heatmap'
+import { obterDetalheHeatmap, obterHeatmap } from './heatmap'
+import { obterSuporteCampo } from './suporteCampo'
 import { obterCoeficiente } from './coeficiente'
 import { obterOpcoesFiltro } from './opcoes'
 import { obterProdutividade } from './produtividade'
 import { obterRecorrencia } from './recorrencia'
 import { obterPreventivos } from './preventivos'
 import { obterOfensores } from './ofensores'
-import { obterHistorico } from './historico'
+import { obterEntrantesBase, obterHistorico } from './historico'
+import { obterSerieProdutividade } from './serieProdutividade'
 import { obterPredicoes, obterRiscoAbertos } from './predicoes'
+import { obterAgendamento, obterDetalheAgendamento } from './agendamento'
 
 type Resultado = { data: unknown; meta?: unknown; ms: number }
 
@@ -40,15 +43,63 @@ export const INDICADORES = {
   serie: { tier: 1, cacheSegundos: 60, fn: obterSerie },
   ranking: { tier: 1, cacheSegundos: 60, fn: obterRanking },
   heatmap: { tier: 1, cacheSegundos: 300, fn: obterHeatmap },
+  // os protocolos de UMA célula do mapa: só o recorte e a célula entram na
+  // chave — a granularidade e a dimensão não mudam a lista
+  detalheHeatmap: {
+    tier: 1,
+    cacheSegundos: 300,
+    fn: obterDetalheHeatmap,
+    recorte: ({ granularidade: _g, dim: _d, limite: _l, ...resto }: Filtros) => resto,
+  },
   coeficiente: { tier: 1, cacheSegundos: 300, fn: obterCoeficiente },
+  // motivo do agendamento (Tempos). A classe de cada mês fica guardada lá
+  // dentro (agendamento.ts); aqui é só o recorte do usuário, consulta leve.
+  // TTL curto: a resposta pode vir parcial enquanto meses são calculados.
+  agendamento: {
+    tier: 1,
+    cacheSegundos: 20,
+    fn: obterAgendamento,
+    recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, classeRec: _r, agendamento: _a, ...resto }: Filtros) => resto,
+  },
+  detalheAgendamento: {
+    tier: 1,
+    cacheSegundos: 20,
+    fn: obterDetalheAgendamento,
+    recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, classeRec: _r, ...resto }: Filtros) => resto,
+  },
+  // só período, cidade e bairro mudam o resultado (ver suporteCampo.ts)
+  suporteCampo: {
+    tier: 1,
+    cacheSegundos: 600,
+    fn: obterSuporteCampo,
+    recorte: (f: Filtros) => ({ de: f.de, ate: f.ate, cidade: f.cidade, bairro: f.bairro }),
+  },
   opcoes: { tier: 1, cacheSegundos: 1800, fn: obterOpcoesFiltro },
-  produtividade: { tier: 1, cacheSegundos: 600, fn: obterProdutividade },
+  // eixo e granularidade não mudam a consulta (é sempre pelo dia agendado, e a
+  // tela soma o diário): fora da chave, trocar "Dia" por "Mês" não refaz ~15 s
+  produtividade: {
+    tier: 1,
+    cacheSegundos: 600,
+    fn: obterProdutividade,
+    recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, ...resto }: Filtros) => resto,
+  },
   recorrencia: { tier: 1, cacheSegundos: 600, fn: obterRecorrencia },
   preventivos: { tier: 1, cacheSegundos: 600, fn: obterPreventivos },
   ofensores: { tier: 1, cacheSegundos: 600, fn: obterOfensores },
   // série mensal + base de clientes: o dado muda uma vez por dia (a carga
   // do Data Hub), então TTL alto não esconde nada de ninguém
   historico: { tier: 1, cacheSegundos: 900, fn: obterHistorico },
+  // a mesma série do Histórico na granularidade da barra (Executivo)
+  entrantesBase: { tier: 1, cacheSegundos: 300, fn: obterEntrantesBase },
+  // Produtividade mês a mês: cada mês já fica guardado lá dentro (24 h se
+  // fechado), então aqui o TTL é curto — a resposta pode vir parcial enquanto
+  // os meses frios são calculados, e não pode ficar presa nesse estado
+  serieProdutividade: {
+    tier: 1,
+    cacheSegundos: 30,
+    fn: obterSerieProdutividade,
+    recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, classeRec: _r, ...resto }: Filtros) => resto,
+  },
   // previsão sobre entrada DIÁRIA: 3 h não esconde nada, e cada cálculo são
   // ~15 s de réplica. Os abertos mudam de hora em hora e custam ~2 s.
   predicoes: { tier: 1, cacheSegundos: 10_800, fn: obterPredicoes, recorte: semRecorte },

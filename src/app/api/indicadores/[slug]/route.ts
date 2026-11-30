@@ -120,6 +120,16 @@ export async function GET(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error(`[api/indicadores/${slug}]`, msg)
+    // Consulta que passou do statement_timeout (60 s): o ERP está lento, não
+    // há defeito no indicador. 504 e não 500 porque o front NÃO repete esta —
+    // repetir dispararia outra consulta de 60 s na réplica que já está
+    // engasgada (24/11/2026: outra carga empilhada travou todas as telas).
+    if (/statement timeout|canceling statement/i.test(msg)) {
+      return NextResponse.json(
+        { erro: 'O ERP está lento agora e a consulta passou de 60 s. Tente de novo em alguns minutos.', detalhe: msg },
+        { status: 504 }
+      )
+    }
     // erro de rede/credencial de banco é operacional, não bug de request
     const operacional = /ETIMEDOUT|ECONNREFUSED|password authentication|permission denied|Variável de ambiente/i.test(msg)
     return NextResponse.json(

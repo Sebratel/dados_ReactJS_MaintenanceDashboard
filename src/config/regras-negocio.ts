@@ -27,6 +27,35 @@ export const EQUIPES_MANUTENCAO = [1050, 65, 1065, 1064, 1063, 1062] as const
 /** Mês em que o Voalle passou a identificar o universo pelo catálogo. */
 export const VIRADA_MATRIZ_CATALOGO = '2025-05'
 
+/**
+ * PROTOCOLO ABERTO ANTES DESTA DATA NÃO ENTRA NO UNIVERSO — decisão da
+ * Manutenção em 26/11/2026 (docs/06).
+ *
+ * O caso: em 25/11/2026 três preventivas de 2023 (846558, 854363, 870874,
+ * catálogo "Suporte (72 Horas)") foram encerradas numa limpeza de pendências.
+ * Contadas pelo encerramento, levaram o MTTR do dia para 553 h e o do mês de
+ * ~21,6 h para 50,9 h, e puseram um catálogo de 2023 no filtro de 2026.
+ *
+ * POR QUE UMA DATA, E NÃO BLOQUEAR O CATÁLOGO: até a virada da matriz
+ * (2025-05) os reparos da Manutenção eram cadastrados como "Suporte
+ * (24/48/72 Horas)" — 10.283 protocolos em jan–mai/2025. Bloquear o catálogo
+ * apagaria esse histórico e ainda deixaria passar os três, que entram pela
+ * EQUIPE. O que os separa é a idade.
+ *
+ * POR QUE 01/12/2024, E NÃO 01/01/2025: com o corte na virada do ano saíam de
+ * janeiro/2025 25 reparos reais abertos entre 12 e 31/12/2024. Com dezembro
+ * dentro, o corte tira exatamente 6 protocolos de 2023–2024 (encerrados em
+ * mai/25, out/25, jun/26 e nov/26) e nenhum mês até nov/2024 é exibido.
+ *
+ * ⚠️ Vale para tudo que passa por `montarWhere`. Recorrência e Ofensores
+ * contam pela abertura (período + 90 dias para trás) e não precisam.
+ *
+ * Não contradiz a decisão de 14/09/2026 (protocolo esquecido CONTA no MTTR):
+ * aquela é sobre 55–65 dias dentro da operação atual; esta é sobre pendência
+ * de 2 a 3 anos, de antes da matriz de catálogo.
+ */
+export const INICIO_UNIVERSO = '2024-12-01'
+
 export const EQUIPES_MANUTENCAO_NOMES: Record<number, string> = {
   65: 'Equipe de Reparo [SLE/SPS/NHO/EIO/CAN]',
   1050: 'Equipe de Tecnologia [SLE/SPS/NHO/EIO/CAN]',
@@ -539,6 +568,40 @@ export const CATEGORIAS_TECNICAS_RECORRENCIA = [
   'INDISPONIBILIDADE',
   'ACAO ATIVA - PROBLEMA RECORRENTE',
 ] as const
+
+/**
+ * ENTRADA PELO SUPORTE × ENCAMINHADO A CAMPO (Executivo, pedido de 25/11/2026).
+ *
+ * Os tipos são os do relatório Power BI "Protocolos Gerados ST" da Manutenção:
+ * todo reparo de cliente que entra pelo Suporte Técnico nasce com um destes, e
+ * o CATÁLOGO diz quem tratou — `Suporte Tecnico` resolveu sem ir a campo; os
+ * catálogos de manutenção foram a campo. Conferido contra o print do BI em
+ * 25/11/2026: jul/set/out idênticos por catálogo (com cancelados).
+ *
+ * Cancelado fica FORA, decisão da Manutenção na mesma data: "se um reparo foi
+ * cancelado ele não foi tratado/resolvido pelo Suporte". O BI os conta.
+ *
+ * ⚠️ TROCA DE TIPO EM 27/11/2026, combinada pela Manutenção com o time de
+ * campo: SAI `TEC-MANUT-ACESSO-CLI-INTENCAO-CANCELAMENTO` e ENTRA
+ * `TEC-ACESSO-CLI-RETORNO-PRIORITARIO`. Daqui em diante o painel não bate mais
+ * com o "Protocolos Gerados ST" do BI enquanto o BI não fizer a mesma troca.
+ */
+export const TIPOS_ENTRADA_SUPORTE = [
+  'TEC-MANUT-ACESSO-CLI-INCIDENTE/PROBLEMA',
+  'TEC-MANUT-ACESSO-CLI-INCIDENTE/RECORRENTE',
+  'TEC-ACESSO-CLI-RETORNO-PRIORITARIO',
+] as const
+
+/**
+ * MOTIVO DO AGENDAMENTO (Tempos): espera — da geração do agendamento até a
+ * visita marcada — a partir da qual o reparo "a pedido do cliente" sai do
+ * MTTR ajustado. O BI usava 12 h; 24 h desde 27/11/2026, decisão da
+ * Manutenção com o time de campo. Regra em `server/indicadores/agendamento.ts`.
+ */
+export const LIMIAR_ESPERA_HORAS = 24
+
+/** O catálogo de quem resolveu no Suporte, sem ir a campo. */
+export const CATALOGO_SUPORTE = 'Suporte Tecnico' as const
 
 /** Tipos de incidente que caracterizam ativação (erp.incident_types.id). */
 export const TIPOS_ATIVACAO = [12, 1014, 1136, 1254, 1255] as const

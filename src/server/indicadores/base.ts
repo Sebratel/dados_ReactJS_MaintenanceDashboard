@@ -2,6 +2,7 @@ import {
   CATALOGOS_MANUTENCAO,
   CLIENTES_TESTE,
   EQUIPES_MANUTENCAO,
+  INICIO_UNIVERSO,
   STATUS_CANCELADO,
   EQUIPES_FORA_DA_MANUTENCAO,
   STATUS_ENCERRADO,
@@ -274,6 +275,10 @@ export function montarWhere(
    * cadastrado sairia do universo junto, em silêncio.
    */
   cond.push(`coalesce(it.title, '') <> all(${p([...TIPOS_FORA_DA_MANUTENCAO])})`)
+
+  // pendência de antes da matriz de catálogo, encerrada anos depois, sai
+  // (decisão de 26/11/2026 — ver INICIO_UNIVERSO em regras-negocio.ts)
+  cond.push(`a.created >= ${p(INICIO_UNIVERSO)}::date`)
 
   /**
    * As centrais (COR/CGR) também saem: quando o protocolo fica com elas, o tempo

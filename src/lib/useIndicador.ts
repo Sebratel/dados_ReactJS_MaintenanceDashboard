@@ -7,7 +7,10 @@ import type { Kpis } from '@/server/indicadores/kpis'
 import type { Mtta } from '@/server/indicadores/mtta'
 import type { PontoSerie } from '@/server/indicadores/serie'
 import type { ItemRanking } from '@/server/indicadores/ranking'
-import type { CelulaHeatmap } from '@/server/indicadores/heatmap'
+import type { CelulaHeatmap, ProtocoloDaCelula } from '@/server/indicadores/heatmap'
+import type { ResultadoSuporteCampo } from '@/server/indicadores/suporteCampo'
+import type { ResultadoEntrantesBase } from '@/server/indicadores/historico'
+import type { ResultadoSerieProdutividade } from '@/server/indicadores/serieProdutividade'
 import type { PontoCoeficiente } from '@/server/indicadores/coeficiente'
 import type { OpcoesFiltro } from '@/server/indicadores/opcoes'
 import type { ResultadoProdutividade } from '@/server/indicadores/produtividade'
@@ -17,6 +20,7 @@ import type { ResultadoOfensores } from '@/server/indicadores/ofensores'
 import type { ResultadoHistorico } from '@/server/indicadores/historico'
 import type { LinhaProtocolo } from '@/server/indicadores/protocolos'
 import type { ResultadoPredicoes, ResultadoRiscoAbertos } from '@/server/indicadores/predicoes'
+import type { LinhaAgendamento, ResultadoAgendamento } from '@/server/indicadores/agendamento'
 
 export type Envelope<T, M = Record<string, unknown>> = {
   data: T
@@ -120,6 +124,79 @@ export function useHeatmap(f: Filtros) {
       buscar<CelulaHeatmap[], { maxProtocolos: number; maxMttr: number }>('heatmap', f),
     refetchInterval: 900_000,
     staleTime: 120_000,
+  })
+}
+
+export function useEntrantesBase(f: Filtros) {
+  return useQuery({
+    queryKey: chave('entrantesBase', f),
+    queryFn: () =>
+      buscar<ResultadoEntrantesBase['data'], ResultadoEntrantesBase['meta']>('entrantesBase', f),
+    refetchInterval: INTERVALO_TIER1,
+    staleTime: 60_000,
+  })
+}
+
+/**
+ * Produtividade mês a mês. Enquanto houver mês sendo calculado no servidor
+ * (`meta.pendentes`), pede de novo a cada 20 s — a série vai se completando
+ * sem a pessoa precisar recarregar.
+ */
+export function useSerieProdutividade(f: Filtros) {
+  return useQuery({
+    queryKey: chave('serieProdutividade', { ...f, granularidade: undefined, eixo: undefined }),
+    queryFn: () =>
+      buscar<ResultadoSerieProdutividade['data'], ResultadoSerieProdutividade['meta']>(
+        'serieProdutividade',
+        f
+      ),
+    refetchInterval: (q) => ((q.state.data?.meta.pendentes.length ?? 0) > 0 ? 20_000 : 600_000),
+    staleTime: 60_000,
+  })
+}
+
+export function useSuporteCampo(f: Filtros) {
+  return useQuery({
+    queryKey: chave('suporteCampo', { de: f.de, ate: f.ate, cidade: f.cidade, bairro: f.bairro }),
+    queryFn: () => buscar<ResultadoSuporteCampo['data']>('suporteCampo', f),
+    refetchInterval: 600_000,
+    staleTime: 120_000,
+  })
+}
+
+/** Os protocolos da célula clicada no mapa; sem célula, não consulta nada. */
+export function useDetalheHeatmap(f: Filtros) {
+  return useQuery({
+    queryKey: chave('detalheHeatmap', f),
+    queryFn: () =>
+      buscar<ProtocoloDaCelula[], { celula: string | null; dia: string | null; turno: string | null }>(
+        'detalheHeatmap',
+        f
+      ),
+    enabled: Boolean(f.celula),
+    staleTime: 120_000,
+  })
+}
+
+/** Motivo do agendamento (Tempos); volta a pedir enquanto houver mês sendo calculado. */
+export function useAgendamento(f: Filtros) {
+  const q = { ...f, celula: undefined, agendamento: undefined, granularidade: undefined, eixo: undefined }
+  return useQuery({
+    queryKey: chave('agendamento', q),
+    queryFn: () => buscar<ResultadoAgendamento['data'], ResultadoAgendamento['meta']>('agendamento', q),
+    refetchInterval: (r) => ((r.state.data?.meta.pendentes.length ?? 0) > 0 ? 20_000 : 600_000),
+    staleTime: 60_000,
+  })
+}
+
+/** Os protocolos do motivo clicado; sem motivo em foco, não consulta nada. */
+export function useDetalheAgendamento(f: Filtros) {
+  const q = { ...f, celula: undefined, granularidade: undefined, eixo: undefined }
+  return useQuery({
+    queryKey: chave('detalheAgendamento', q),
+    queryFn: () => buscar<LinhaAgendamento[], { pendentes: string[] }>('detalheAgendamento', q),
+    enabled: Boolean(f.agendamento),
+    staleTime: 60_000,
   })
 }
 

@@ -105,10 +105,13 @@ export function montarOpcaoHeatmap({
   dados,
   metrica,
   tk,
+  selecionada = null,
 }: {
   dados: CelulaHeatmap[]
   metrica: 'protocolos' | 'mttr'
   tk: TokensTema
+  /** célula em foco (turno 1–4, ordem natural); as outras esmaecem */
+  selecionada?: { dia: number; turno: number } | null
 }) {
   const ehMttr = metrica === 'mttr'
   const valor = (c: CelulaHeatmap) => (ehMttr ? c.mttrHoras : c.protocolos)
@@ -129,15 +132,25 @@ export function montarOpcaoHeatmap({
    * A cor da CÉLULA, ao contrário, sai obrigatoriamente do `visualMap` — ver o
    * comentário no topo deste arquivo.
    */
-  const pontos = brutos.map((p) => {
+  // célula clicada em foco: as outras esmaecem em vez de sumir, para o
+  // contraste com o resto da semana continuar legível (mesma regra dos rankings)
+  const destaque = (i: number) => {
+    if (!selecionada) return {}
+    const c = dados[i]!
+    const ehEla = c.diaSemana === selecionada.dia && Number(c.turno.charAt(0)) === selecionada.turno
+    return ehEla
+      ? { itemStyle: { borderColor: tk.textPrimary, borderWidth: 3 } }
+      : { itemStyle: { opacity: 0.3 } }
+  }
+  const pontos = brutos.map((p, i) => {
     const v = p[2]
     if (ehMttr) {
-      return { value: p, label: { color: v === null ? tk.textMuted : faixaMttr(v).tinta } }
+      return { value: p, label: { color: v === null ? tk.textMuted : faixaMttr(v).tinta }, ...destaque(i) }
     }
     // A rampa de contagem é dourada (claro → escuro) desde a paleta da origem,
     // e branco sobre dourado fica ilegível já no meio da escala. A tinta
     // grafite lê em todos os tons, do mais claro ao mais escuro (~4:1).
-    return { value: p, label: { color: tk.textPrimary } }
+    return { value: p, label: { color: tk.textPrimary }, ...destaque(i) }
   })
 
   const visualMap = ehMttr

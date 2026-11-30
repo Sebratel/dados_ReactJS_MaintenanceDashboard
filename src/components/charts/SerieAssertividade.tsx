@@ -11,7 +11,7 @@ import {
   baseTooltip,
   rotuloValor,
 } from '@/lib/tema'
-import { fmtDiaCurto, fmtFracaoPct, fmtInt } from '@/lib/formato'
+import { fmtFracaoPct, fmtInt, fmtPeriodo } from '@/lib/formato'
 import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
 
 /**
@@ -29,9 +29,12 @@ import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
 export function SerieAssertividade({
   dados,
   altura,
+  granularidade = 'dia',
 }: {
   dados: PontoProdutividadeDia[]
   altura?: number
+  /** com semana/mês os pontos já vêm somados e `dia` é o início do período */
+  granularidade?: 'dia' | 'semana' | 'mes'
 }) {
 
   const option = useMemo(() => {
@@ -56,7 +59,7 @@ export function SerieAssertividade({
         formatter: (ps: { dataIndex: number }[]) => {
           const d = dados[ps[0]?.dataIndex ?? 0]
           if (!d) return ''
-          return `<b>${fmtDiaCurto(d.dia)}</b><br/>
+          return `<b>${fmtPeriodo(d.dia, granularidade)}</b><br/>
             Assertividade de campo <b>${fmtFracaoPct(d.assertividadeCampo, 1)}</b><br/>
             <span style="color:${tk.textMuted}">
               ${fmtInt(d.produtivo)} produtivos de ${fmtInt(d.totalVisitasReais)} visitas reais
@@ -64,7 +67,7 @@ export function SerieAssertividade({
         },
       }),
       xAxis: baseEixoCategoria(tk, {
-        data: dados.map((d) => fmtDiaCurto(d.dia)),
+        data: dados.map((d) => fmtPeriodo(d.dia, granularidade)),
         axisLabel: { color: tk.textMuted, fontSize: 11, hideOverlap: true },
       }),
       yAxis: baseEixoValor(tk, {
@@ -118,7 +121,7 @@ export function SerieAssertividade({
         },
       ],
     }
-  }, [dados])
+  }, [dados, granularidade])
 
   return (
     <Chart

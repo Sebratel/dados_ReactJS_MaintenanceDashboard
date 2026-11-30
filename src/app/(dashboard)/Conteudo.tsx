@@ -1,43 +1,134 @@
 'use client'
 
-import { useMemo } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useCallback, useMemo } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { parsearFiltros } from '@/lib/filtros'
 import { projetarMes } from '@/lib/projecao'
+import { agruparProdutividade } from '@/lib/agregarPeriodo'
 import {
   useCoeficiente,
+  useEntrantesBase,
   useKpis,
   useMtta,
-  useRanking,
   useSerie,
+  useSerieProdutividade,
+  useSuporteCampo,
 } from '@/lib/useIndicador'
-import { Icone } from '@/components/Icone'
 import { Painel } from '@/components/Painel'
-import { LinkHistorico } from '@/components/LinkHistorico'
+import { Segmentado } from '@/components/Segmentado'
 import { StatTile } from '@/components/kpi/StatTile'
 import { Kpis } from '@/components/kpi/Kpis'
-import { SerieTemporal } from '@/components/charts/SerieTemporal'
 import { SerieMttr } from '@/components/charts/SerieMttr'
-import { RankingBarras } from '@/components/charts/RankingBarras'
-import { CoeficienteVsMeta } from '@/components/charts/CoeficienteVsMeta'
+import { VolumeComCoeficiente } from '@/components/charts/VolumeComCoeficiente'
+import { ProdutividadePeriodo } from '@/components/charts/ProdutividadePeriodo'
+import { SuporteCampoMes } from '@/components/charts/SuporteCampoMes'
 import {
-  fmtData,
   fmtDec,
   fmtFracaoPct,
   fmtHoras,
   fmtInt,
+  fmtMesCurto,
   fmtPeriodo,
 } from '@/lib/formato'
 
+type MetricaBase = 'entrantes' | 'clientes' | 'preventivas' | 'total'
+
+/**
+ * As métricas do painel "sobre a base" — as três do Histórico, mais o TOTAL,
+ * que é o numerador do coeficiente do BI (reparo + preventiva) e o único sobre
+ * o qual a meta diária vale. O painel Coeficiente que existia aqui contava
+ * assim; sem o Total, trocar um pelo outro mudaria o número em silêncio.
+ */
+const METRICAS: { id: MetricaBase; label: string; ajuda: string }[] = [
+  { id: 'entrantes', label: 'Entrantes', ajuda: 'Protocolos de reparo abertos no período — preventiva não entra.' },
+  {
+    id: 'clientes',
+    label: 'Logins com reparo',
+    ajuda: 'Logins PPPoE distintos que abriram ao menos um reparo no período. Um cliente com 3 chamados conta 1.',
+  },
+  { id: 'preventivas', label: 'Preventivas', ajuda: 'Protocolos preventivos abertos no período.' },
+  {
+    id: 'total',
+    label: 'Total',
+    ajuda: 'Reparo + preventiva — o "Coeficiente Reparo" do Power BI, sobre o qual vale a meta diária.',
+  },
+]
+
 export function VisaoExecutivaConteudo() {
   const sp = useSearchParams()
+  const router = useRouter()
+  const pathname = usePathname()
   const filtros = useMemo(() => parsearFiltros(Object.fromEntries(sp.entries())), [sp])
+
+  // a métrica fica na URL, como no Histórico: link copiado leva a mesma visão
+  const metrica: MetricaBase = METRICAS.find((m) => m.id === sp.get('metrica'))?.id ?? 'entrantes'
+  const metricaEscolhida = METRICAS.find((m) => m.id === metrica)!
+  const setMetrica = useCallback(
+    (id: MetricaBase) => {
+      const q = new URLSearchParams(sp.toString())
+      q.set('metrica', id)
+      router.replace(`${pathname}?${q.toString()}`, { scroll: false })
+    },
+    [pathname, router, sp]
+  )
 
   const kpis = useKpis(filtros)
   const mtta = useMtta(filtros)
   const serie = useSerie(filtros)
-  const cidades = useRanking(filtros, 'cidade', 8)
+  // o painel Coeficiente saiu, mas a série dele continua alimentando o cartão
+  // "Entrantes / base" e a projeção do mês (ver abaixo)
   const coef = useCoeficiente(filtros)
+  const entrantes = useEntrantesBase(filtros)
+  const prod = useSerieProdutividade(filtros)
+  const suporte = useSuporteCampo(filtros)
+
+  const pontosEntrantes = useMemo(
+    () =>
+      (entrantes.data?.data ?? []).map((p) => {
+        const volume = p[metrica]
+        return {
+          rotulo: fmtPeriodo(p.periodo, filtros.granularidade),
+          volume,
+          baseClientes: p.baseClientes,
+          coeficiente: p.baseClientes ? volume / p.baseClientes : null,
+          baseEstimada: p.baseEstimada,
+          // meta só faz sentido sobre o Total e por dia (é a regra do BI)
+          meta: metrica === 'total' ? p.meta : null,
+        }
+      }),
+    [entrantes.data, metrica, filtros.granularidade]
+  )
+
+  const pontosProd = useMemo(
+    () =>
+      agruparProdutividade(prod.data?.data.porDia ?? [], filtros.granularidade).map((p) => ({
+        ...p,
+        rotulo: fmtPeriodo(p.periodo, filtros.granularidade),
+      })),
+    [prod.data, filtros.granularidade]
+  )
+
+  // o pivô do BI: catálogo × mês, mais o total e o % que foi a campo
+  const linhasSuporte = useMemo(() => {
+    const s = suporte.data?.data
+    if (!s) return []
+    const linhas: Record<string, string | number>[] = s.catalogos.map((c) => ({
+      catalogo: c.catalogo,
+      ...Object.fromEntries(s.meses.map((m) => [m.mes, fmtInt(c.porMes[m.mes] ?? 0)])),
+      total: fmtInt(c.total),
+    }))
+    linhas.push({
+      catalogo: 'Total',
+      ...Object.fromEntries(s.meses.map((m) => [m.mes, fmtInt(m.total)])),
+      total: fmtInt(s.total.total),
+    })
+    linhas.push({
+      catalogo: '% foi a campo',
+      ...Object.fromEntries(s.meses.map((m) => [m.mes, fmtFracaoPct(m.pctCampo, 1)])),
+      total: fmtFracaoPct(s.total.pctCampo, 1),
+    })
+    return linhas
+  }, [suporte.data])
 
   const k = kpis.data?.data
 
@@ -151,59 +242,76 @@ export function VisaoExecutivaConteudo() {
       </Kpis>
 
       {/*
-        ── série: abertos x encerrados + MTTR (eixos separados, nunca duplo) ──
-        Fluxo e MTTR empilhados na MESMA coluna: os dois têm o tempo no eixo X, e
-        a mesma largura alinha os períodos. As cidades, à direita, ocupam a
-        altura das duas faixas (`v-cheia` = área útil inteira).
+        ── série: entrantes sobre a base + MTTR ──
+        "Entrantes sobre a base" substituiu o Fluxo (repetido na Operação) e o
+        Coeficiente (que só funcionava por dia), pedido da Manutenção em
+        25/11/2026. Os dois têm o tempo no eixo X e ocupam a largura inteira,
+        que alinha os períodos de um com o outro. "Protocolos por cidade" foi
+        para a Operação, ao lado da distribuição por bairro (26/11/2026).
       */}
-      <div className="faixa dois-tercos">
-        <div className="coluna">
           <Painel
-            titulo="Fluxo: criados e saldo do backlog"
+            titulo={`${metricaEscolhida.label} sobre a base de clientes`}
             classe="v-grafico"
-            descricao={`Barra = criados (reparo e preventiva), linha = saldo (entra − sai): acima da tracejada o backlog cresceu. Encerrados fica no tooltip e na aba Tabela. ${fmtData(filtros.de)} a ${fmtData(filtros.ate)} · criados pela data de criação, encerrados pela data de encerramento`}
-            carregando={serie.isLoading}
-            erro={serie.error ? String(serie.error.message) : null}
+            descricao={`${metricaEscolhida.ajuda} A linha é o volume do período dividido pela base de clientes do último dia medido nele.${
+              filtros.granularidade === 'dia' && metrica === 'total'
+                ? ' A tracejada é a meta do coeficiente (0,12% seg–sex, 0,08% sáb, 0,06% dom).'
+                : ''
+            }`}
+            carregando={entrantes.isLoading}
+            erro={entrantes.error ? String(entrantes.error.message) : null}
+            acoes={
+              <Segmentado
+                rotulo="métrica sobre a base"
+                valor={metrica}
+                aoMudar={setMetrica}
+                opcoes={METRICAS.map((m) => ({ valor: m.id, rotulo: m.label, dica: m.ajuda }))}
+              />
+            }
             nota={
-              serie.data ? (
+              entrantes.data ? (
                 <span>
-                  Este painel usa os <b>dois eixos de data</b> — é o que permite ler o saldo
-                  do backlog. O filtro &ldquo;eixo da data&rdquo; governa os KPIs e os
-                  rankings. Total {fmtInt(serie.data.meta.totalAbertos)} criados ×{' '}
-                  {fmtInt(serie.data.meta.totalEncerrados)} encerrados · consulta em{' '}
-                  {serie.data.meta.ms} ms
+                  Numerador: ERP · base de clientes: MariaDB <code>Autentication_Contracts_Daily</code>
+                  {entrantes.data.meta.apenasRegiao && ' · restrito às 6 cidades da região'}
+                  {entrantes.data.meta.periodosEstimados > 0 && (
+                    <>
+                      {' · '}
+                      <span style={{ color: 'var(--status-warning)' }}>
+                        {fmtInt(entrantes.data.meta.periodosEstimados)} período(s) sem medição da base — vale a última conhecida
+                      </span>
+                    </>
+                  )}
                 </span>
               ) : undefined
             }
             tabela={{
               colunas: [
                 { chave: 'periodo', rotulo: 'Período' },
-                { chave: 'abertos', rotulo: 'Criados', alinhar: 'dir' },
-                { chave: 'encerrados', rotulo: 'Encerrados', alinhar: 'dir' },
-                { chave: 'saldo', rotulo: 'Saldo', alinhar: 'dir' },
-                { chave: 'mttr', rotulo: 'MTTR', alinhar: 'dir' },
+                { chave: 'volume', rotulo: metricaEscolhida.label, alinhar: 'dir' },
+                { chave: 'base', rotulo: 'Base de clientes', alinhar: 'dir' },
+                { chave: 'coef', rotulo: 'Sobre a base', alinhar: 'dir' },
+                ...(pontosEntrantes.some((p) => p.meta !== null)
+                  ? [{ chave: 'meta', rotulo: 'Meta', alinhar: 'dir' as const }]
+                  : []),
+                { chave: 'obs', rotulo: 'Obs.' },
               ],
-              linhas: (serie.data?.data ?? []).map((d) => ({
-                periodo: fmtPeriodo(d.periodo, filtros.granularidade),
-                abertos: fmtInt(d.abertos),
-                encerrados: fmtInt(d.encerrados),
-                saldo: d.saldo === null ? fmtInt(null) : `${d.saldo > 0 ? '+' : ''}${fmtInt(d.saldo)}`,
-                mttr: fmtHoras(d.mttrHoras),
+              linhas: pontosEntrantes.map((p) => ({
+                periodo: p.rotulo,
+                volume: fmtInt(p.volume),
+                base: fmtInt(p.baseClientes),
+                coef: fmtFracaoPct(p.coeficiente, filtros.granularidade === 'dia' ? 3 : 2),
+                meta: fmtFracaoPct(p.meta, 3),
+                obs: p.baseEstimada ? 'base estimada' : '',
               })),
             }}
           >
-            {serie.data && (
-              <SerieTemporal
-                dados={serie.data.data}
-                granularidade={filtros.granularidade}
-                comZoom={serie.data.data.length > 45}
-              />
+            {pontosEntrantes.length > 0 && (
+              <VolumeComCoeficiente dados={pontosEntrantes} rotuloVolume={metricaEscolhida.label} />
             )}
           </Painel>
 
           <Painel
             titulo="MTTR médio"
-            classe="v-tabela"
+            classe="v-grafico"
             descricao="Tempo médio entre criação e encerramento"
             carregando={serie.isLoading}
             erro={serie.error ? String(serie.error.message) : null}
@@ -230,84 +338,91 @@ export function VisaoExecutivaConteudo() {
               <SerieMttr dados={serie.data.data} granularidade={filtros.granularidade} />
             )}
           </Painel>
-        </div>
 
-        <Painel
-          titulo="Protocolos por cidade"
-          classe="v-cheia"
-          descricao={cidades.data ? `Total ${fmtInt(cidades.data.meta.total)}` : undefined}
-          carregando={cidades.isLoading}
-          erro={cidades.error ? String(cidades.error.message) : null}
-          tabela={{
-            colunas: [
-              { chave: 'rotulo', rotulo: 'Cidade' },
-              { chave: 'protocolos', rotulo: 'Protocolos', alinhar: 'dir' },
-              { chave: 'share', rotulo: 'Share', alinhar: 'dir' },
-              { chave: 'mttr', rotulo: 'MTTR', alinhar: 'dir' },
-            ],
-            linhas: (cidades.data?.data ?? []).map((d) => ({
-              rotulo: d.rotulo,
-              protocolos: fmtInt(d.protocolos),
-              share: fmtFracaoPct(d.share, 1),
-              mttr: fmtHoras(d.mttrHoras),
-            })),
-          }}
-        >
-          {cidades.data && <RankingBarras dados={cidades.data.data} />}
-        </Painel>
-      </div>
-
-      {/* ── coeficiente de reparos: o KPI que cruza os dois bancos ── */}
+      {/*
+        ── produtividade e assertividade no tempo ──
+        Pedido da Manutenção em 25/11/2026: o Executivo junta entrantes, MTTR,
+        produtividade (visitas produtivas) e assertividade de campo. A conta é
+        a da tela Produtividade (pelo dia agendado), somada no período da barra.
+      */}
       <Painel
-        titulo="Coeficiente de reparos sobre a base de clientes"
-        descricao="Reparos do dia ÷ clientes autenticados no dia, comparado à meta"
-        acoes={<LinkHistorico metrica="entrantes" rotulo="ver por mês" />}
-        carregando={coef.isLoading}
-        erro={coef.error ? String(coef.error.message) : null}
+        titulo="Produtividade e assertividade de campo"
+        classe="v-grafico"
+        descricao="Barra = visitas produtivas no período; linha = assertividade de campo (produtivas ÷ visitas reais), recalculada da soma do período. Pelo dia agendado, como na tela Produtividade."
+        carregando={prod.isLoading}
+        erro={prod.error ? String(prod.error.message) : null}
+        textoVazio={
+          prod.data?.meta.pendentes.length
+            ? 'Calculando os meses do período — a série aparece aqui conforme cada mês fica pronto.'
+            : undefined
+        }
         nota={
-          coef.data ? (
-            <span>
-              Base de clientes: MariaDB <code>Autentication_Contracts_Daily</code>
-              {coef.data.meta.apenasRegiao && ' · restrito às 6 cidades da região'}
-              {coef.data.meta.diasInterpolados > 0 && (
-                <>
-                  {' · '}
-                  <span
-                    className="inline-flex items-center gap-1"
-                    style={{ color: 'var(--status-warning)' }}
-                  >
-                    <Icone nome="alerta" tamanho={12} />
-                    {coef.data.meta.diasInterpolados}{' '}
-                    {coef.data.meta.diasInterpolados === 1 ? 'dia' : 'dias'} com base estimada
-                    (sem snapshot) — barra tracejada
-                  </span>
-                </>
-              )}
+          prod.data && prod.data.meta.pendentes.length > 0 ? (
+            <span style={{ color: 'var(--status-warning)' }}>
+              Calculando {prod.data.meta.pendentes.length} de {prod.data.meta.meses} meses
+              ({prod.data.meta.pendentes.map((m) => fmtMesCurto(`${m}-01`)).join(', ')}) — a série
+              completa sozinha. Meses fechados ficam guardados por 24 h.
+              {prod.data.meta.falharam?.length
+                ? ` O ERP está lento: ${prod.data.meta.falharam.map((m) => fmtMesCurto(`${m}-01`)).join(', ')} passou de 60 s e será tentado de novo em até 10 min.`
+                : ''}
             </span>
-          ) : undefined
+          ) : (
+            'Visitas: o mesmo grão da tela Produtividade — cada ida ao cliente conta, inclusive de protocolo cancelado.'
+          )
         }
         tabela={{
           colunas: [
-            { chave: 'dia', rotulo: 'Dia' },
-            { chave: 'reparos', rotulo: 'Reparos', alinhar: 'dir' },
-            { chave: 'base', rotulo: 'Base clientes', alinhar: 'dir' },
-            { chave: 'coef', rotulo: 'Coeficiente', alinhar: 'dir' },
-            { chave: 'meta', rotulo: 'Meta', alinhar: 'dir' },
-            { chave: 'obs', rotulo: 'Obs.' },
+            { chave: 'periodo', rotulo: 'Período' },
+            { chave: 'produtivo', rotulo: 'Produtivas', alinhar: 'dir' },
+            { chave: 'improdutivo', rotulo: 'Improdutivas', alinhar: 'dir' },
+            { chave: 'semAcao', rotulo: 'Sem ação', alinhar: 'dir' },
+            { chave: 'assert', rotulo: 'Assertividade de campo', alinhar: 'dir' },
           ],
-          linhas: (coef.data?.data ?? []).map((d) => ({
-            dia: fmtData(d.dia),
-            reparos: fmtInt(d.reparos),
-            base: fmtInt(d.baseClientes),
-            coef: fmtFracaoPct(d.coeficiente, 3),
-            meta: fmtFracaoPct(d.meta, 3),
-            // "ainda não aconteceu" e "base estimada" são coisas diferentes, e
-            // até 15/09/2026 as duas apareciam como estimada — ver item D.
-            obs: d.futuro ? 'ainda não aconteceu' : d.interpolado ? 'base estimada' : '',
+          linhas: pontosProd.map((p) => ({
+            periodo: p.rotulo,
+            produtivo: fmtInt(p.produtivo),
+            improdutivo: fmtInt(p.improdutivo),
+            semAcao: fmtInt(p.semAcao),
+            assert: fmtFracaoPct(p.assertividadeCampo, 1),
           })),
         }}
       >
-        {coef.data && <CoeficienteVsMeta dados={coef.data.data} />}
+        {pontosProd.length > 0 && <ProdutividadePeriodo dados={pontosProd} />}
+      </Painel>
+
+      {/*
+        ── entrada pelo Suporte × encaminhado a campo ──
+        Pedido da Manutenção em 25/11/2026, no formato do BI "Protocolos
+        Gerados ST": quanto do que entra pelo Suporte o próprio Suporte
+        resolve, e quanto vai a campo. Abre na tabela — é ela que foi pedida.
+      */}
+      <Painel
+        titulo="Entrada pelo Suporte × encaminhado a campo"
+        // altura do conteúdo: são 5 ou 6 linhas, e na altura fixa a última —
+        // "% foi a campo", que é a resposta — ficava abaixo da dobra num
+        // notebook (26/11/2026). O gráfico, aqui, leva altura própria.
+        classe="v-auto"
+        abrirEmTabela
+        descricao="Reparos de cliente (incidente/problema, incidente/recorrente e retorno prioritário) por mês de abertura e catálogo: Suporte Tecnico resolveu sem ir a campo; Oper. Reparo/Tecnologia foram a campo. Cancelados fora."
+        carregando={suporte.isLoading}
+        erro={suporte.error ? String(suporte.error.message) : null}
+        nota="Sempre por mês. Da barra de filtros valem só período, cidade e bairro — catálogo, tipo e equipe definem as próprias colunas deste painel."
+        tabela={{
+          colunas: [
+            { chave: 'catalogo', rotulo: 'Catálogo' },
+            ...(suporte.data?.data.meses ?? []).map((m) => ({
+              chave: m.mes,
+              rotulo: fmtMesCurto(`${m.mes}-01`),
+              alinhar: 'dir' as const,
+            })),
+            { chave: 'total', rotulo: 'Total', alinhar: 'dir' },
+          ],
+          linhas: linhasSuporte,
+        }}
+      >
+        {suporte.data && suporte.data.data.meses.length > 0 && (
+          <SuporteCampoMes dados={suporte.data.data.meses} altura={300} />
+        )}
       </Painel>
     </div>
   )

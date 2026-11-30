@@ -1,9 +1,18 @@
 'use client'
 
-import { useMemo, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { parsearFiltros } from '@/lib/filtros'
-import { useHeatmap, useKpis, useMtta, useRanking, useSerie } from '@/lib/useIndicador'
+import {
+  useAgendamento,
+  useDetalheAgendamento,
+  useDetalheHeatmap,
+  useHeatmap,
+  useKpis,
+  useMtta,
+  useRanking,
+  useSerie,
+} from '@/lib/useIndicador'
 import { Painel } from '@/components/Painel'
 import { Segmentado } from '@/components/Segmentado'
 import { StatTile } from '@/components/kpi/StatTile'
@@ -11,7 +20,8 @@ import { Kpis } from '@/components/kpi/Kpis'
 import { SerieMttr } from '@/components/charts/SerieMttr'
 import { HeatmapDiaTurno, FAIXAS_MTTR } from '@/components/charts/HeatmapDiaTurno'
 import { RankingBarras } from '@/components/charts/RankingBarras'
-import { fmtHoras, fmtInt, fmtFracaoPct } from '@/lib/formato'
+import { PainelAgendamento } from './PainelAgendamento'
+import { fmtDataHora, fmtHoras, fmtInt, fmtFracaoPct } from '@/lib/formato'
 
 /**
  * A TELA É DIVIDIDA POR EIXO, NÃO POR TIPO DE GRÁFICO.
@@ -73,17 +83,54 @@ function LegendaFaixas() {
   )
 }
 
+/** Rodapé do detalhe: o mesmo par de números da célula, para conferir de olho. */
+function resumoDetalhe(lista: { mttrHoras: number | null }[]): string {
+  const encerrados = lista.filter((p) => p.mttrHoras !== null)
+  const media = encerrados.length
+    ? encerrados.reduce((s, p) => s + (p.mttrHoras ?? 0), 0) / encerrados.length
+    : null
+  return `${fmtInt(lista.length)} abertos · ${fmtInt(encerrados.length)} encerrados · MTTR médio dos encerrados ${fmtHoras(media)} — os mesmos números da célula`
+}
+
 export function TemposConteudo() {
   const sp = useSearchParams()
+  const router = useRouter()
   const filtros = useMemo(() => parsearFiltros(Object.fromEntries(sp.entries())), [sp])
   const [metrica, setMetrica] = useState<'protocolos' | 'mttr'>('mttr')
 
-  const kpis = useKpis(filtros)
-  const mtta = useMtta(filtros)
-  const serie = useSerie(filtros)
-  const heat = useHeatmap(filtros)
-  const porTurno = useRanking(filtros, 'turno', 4)
-  const porDia = useRanking(filtros, 'diaSemana', 7)
+  /**
+   * A célula clicada vai para a URL (link copiável, "voltar" desfaz), mas só o
+   * detalhe a recebe: os outros painéis usam os filtros SEM ela, senão cada
+   * clique mudaria a chave deles e a tela inteira recalcularia por nada.
+   */
+  const celula = filtros.celula ?? null
+  const filtrosTela = useMemo(() => ({ ...filtros, celula: undefined, agendamento: undefined }), [filtros])
+  const alternarParam = useCallback(
+    (chave: 'celula' | 'agendamento', valor: string) => {
+      const q = new URLSearchParams(sp.toString())
+      if (q.get(chave) === valor) q.delete(chave)
+      else q.set(chave, valor)
+      router.replace(`/tempos?${q.toString()}`, { scroll: false })
+    },
+    [router, sp]
+  )
+  const alternarCelula = useCallback((valor: string) => alternarParam('celula', valor), [alternarParam])
+  const agendamentoEmFoco = filtros.agendamento ?? null
+  const ag = useAgendamento(filtrosTela)
+  const detalheAg = useDetalheAgendamento(filtros)
+  const celulaEmFoco = useMemo(() => {
+    if (!celula) return null
+    const [dia, turno] = celula.split('-').map(Number) as [number, number]
+    return { dia, turno }
+  }, [celula])
+
+  const kpis = useKpis(filtrosTela)
+  const mtta = useMtta(filtrosTela)
+  const serie = useSerie(filtrosTela)
+  const heat = useHeatmap(filtrosTela)
+  const porTurno = useRanking(filtrosTela, 'turno', 4)
+  const porDia = useRanking(filtrosTela, 'diaSemana', 7)
+  const detalhe = useDetalheHeatmap(filtros)
 
   const k = kpis.data?.data
   const m = mtta.data?.data
@@ -153,6 +200,13 @@ export function TemposConteudo() {
             <SerieMttr dados={serie.data.data} granularidade={filtros.granularidade} />
           )}
         </Painel>
+
+        <PainelAgendamento
+          consulta={ag}
+          detalhe={detalheAg}
+          emFoco={agendamentoEmFoco}
+          aoAlternar={(codigo) => alternarParam('agendamento', codigo)}
+        />
       </Bloco>
 
       <Bloco
@@ -195,7 +249,14 @@ export function TemposConteudo() {
               })),
             }}
           >
-            {heat.data && <HeatmapDiaTurno dados={heat.data.data} metrica={metrica} />}
+            {heat.data && (
+              <HeatmapDiaTurno
+                dados={heat.data.data}
+                metrica={metrica}
+                selecionada={celulaEmFoco}
+                aoClicar={(dia, turno) => alternarCelula(`${dia}-${turno}`)}
+              />
+            )}
           </Painel>
 
           <div className="coluna">
@@ -250,6 +311,74 @@ export function TemposConteudo() {
             </Painel>
           </div>
         </div>
+
+        {/*
+          OS PROTOCOLOS DA CÉLULA — pedido da Manutenção em 25/11/2026: ver
+          por que "SÁB 19–24h" deu 29:45:59. Tabela sempre aberta (soTabela):
+          aqui a lista É o conteúdo, não a visão alternativa de um gráfico.
+        */}
+        <Painel
+          titulo={
+            detalhe.data?.meta.dia
+              ? `Protocolos de ${detalhe.data.meta.dia} · ${detalhe.data.meta.turno}`
+              : 'Protocolos da célula'
+          }
+          classe="v-tabela"
+          soTabela
+          semQuebra
+          descricao={
+            celula
+              ? 'Os reparos abertos neste dia da semana e turno, do maior MTTR ao menor. Os que ainda estão abertos entram na contagem de "Abertos" e ficam sem MTTR, no fim da lista. Clique de novo na célula para limpar.'
+              : undefined
+          }
+          vazio={!celula || undefined}
+          textoVazio="Clique numa célula do mapa acima para ver os protocolos que formam aquele número."
+          carregando={Boolean(celula) && detalhe.isLoading}
+          erro={detalhe.error ? String(detalhe.error.message) : null}
+          acoes={
+            celula ? (
+              <button type="button" className="btn-cab" onClick={() => alternarCelula(celula)}>
+                Limpar ✕
+              </button>
+            ) : undefined
+          }
+          nota={detalhe.data && celula ? resumoDetalhe(detalhe.data.data) : undefined}
+          tabela={{
+            ordenavel: true,
+            colunas: [
+              { chave: 'protocolo', rotulo: 'Protocolo' },
+              { chave: 'criado', rotulo: 'Aberto em', ordenarPor: '_criado' },
+              { chave: 'encerrado', rotulo: 'Encerrado em', ordenarPor: '_encerrado' },
+              { chave: 'mttr', rotulo: 'MTTR', alinhar: 'dir', ordenarPor: '_mttr' },
+              { chave: 'status', rotulo: 'Status' },
+              { chave: 'tipo', rotulo: 'Tipo' },
+              { chave: 'base', rotulo: 'Base' },
+              { chave: 'cidade', rotulo: 'Cidade' },
+              { chave: 'bairro', rotulo: 'Bairro' },
+              { chave: 'executor', rotulo: 'Executor', dica: 'tecnicos' },
+              { chave: 'agendamentos', rotulo: 'Agend.', alinhar: 'dir', dicaCabecalho: 'Horários de agenda distintos do protocolo' },
+            ],
+            linhas: celula
+              ? (detalhe.data?.data ?? []).map((p) => ({
+                  _criado: p.criado,
+                  _encerrado: p.encerrado ?? '',
+                  _mttr: p.mttrHoras ?? '',
+                  protocolo: p.protocolo,
+                  criado: fmtDataHora(p.criado),
+                  encerrado: p.encerrado ? fmtDataHora(p.encerrado) : 'em aberto',
+                  mttr: p.mttrHoras === null ? '—' : fmtHoras(p.mttrHoras),
+                  status: p.status ?? '—',
+                  tipo: p.tipo ?? '—',
+                  base: p.base ?? '—',
+                  cidade: p.cidade ?? '—',
+                  bairro: p.bairro ?? '—',
+                  executor: p.executor ?? '—',
+                  tecnicos: p.tecnicos ? `Técnicos que foram: ${p.tecnicos}` : '',
+                  agendamentos: p.agendamentos,
+                }))
+              : [],
+          }}
+        />
       </Bloco>
     </div>
   )

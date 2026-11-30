@@ -2,14 +2,14 @@
 
 import { useCallback, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { CLASSE_REC_POR_CODIGO, parsearFiltros, type CodigoClasseRec } from '@/lib/filtros'
+import { CLASSE_REC_POR_CODIGO, cumpreClasseRec, parsearFiltros, type CodigoClasseRec } from '@/lib/filtros'
 import { useRecorrencia } from '@/lib/useIndicador'
 import { Painel } from '@/components/Painel'
 import { LinkHistorico } from '@/components/LinkHistorico'
 import { StatTile } from '@/components/kpi/StatTile'
 import { Kpis } from '@/components/kpi/Kpis'
 import { RankingSimples } from '@/components/charts/RankingSimples'
-import { fmtFracaoPct, fmtInt } from '@/lib/formato'
+import { fmtDataHora, fmtFracaoPct, fmtInt } from '@/lib/formato'
 
 /**
  * ESTA TELA FALA DE RECORRÊNCIA, E SÓ DELA — decisão da Manutenção em
@@ -32,6 +32,13 @@ import { fmtFracaoPct, fmtInt } from '@/lib/formato'
  * Quem quiser reincidência tem a tela de Preventivos (reincidência pós-ação
  * preventiva) e a de Ofensores (retorno por técnico).
  */
+
+/** "1898811 (+1)": o mais recente da janela e quantos outros houve nela. */
+function comMais(protocolo: string | null, qtd: number): string {
+  if (!protocolo) return '—'
+  return qtd > 1 ? `${protocolo} (+${qtd - 1})` : protocolo
+}
+
 export function RecorrenciaConteudo() {
   const sp = useSearchParams()
   const router = useRouter()
@@ -157,20 +164,20 @@ export function RecorrenciaConteudo() {
           contexto="último protocolo não preventivo de cada login"
         />
         {/*
-          Os três abaixo são EXCLUSIVOS entre si e somam a taxa de recorrência
-          acima — não são "quantos voltaram em 30 dias", que seria o acumulado.
-          Ver a descrição do painel de classificação.
+          Os três abaixo são ACUMULADOS (decisão de 26/11/2026): o Recorrente 60
+          também conta no 30, o 90 conta no 60 e no 30. Por isso "Recorrente 30"
+          é sempre igual à taxa de recorrência. Ver `cumpreClasseRec`.
         */}
         <StatTile
           rotulo="Recorrente 30 d"
           valor={q.isLoading ? '…' : fmtFracaoPct(t?.pctRecorrente30, 1)}
-          contexto="voltou só na janela de 30 dias"
+          contexto="voltou em até 30 dias (todos os recorrentes)"
           subirEhRuim
         />
         <StatTile
           rotulo="Recorrente 60 d"
           valor={q.isLoading ? '…' : fmtFracaoPct(t?.pctRecorrente60, 1)}
-          contexto="voltou em 30 e também em 60"
+          contexto="voltou em 30 e também em 60 (inclui os de 90)"
           subirEhRuim
         />
         <StatTile
@@ -184,7 +191,7 @@ export function RecorrenciaConteudo() {
       <Painel
         titulo="Classificação de recorrência"
         classe="v-grafico"
-        descricao="Todas voltaram em até 30 dias. A classe diz até que janela a volta se repetiu — são exclusivas entre si."
+        descricao="Contagem acumulada: Recorrente 30 = todos que voltaram em até 30 dias; Recorrente 60 inclui os de 90. Por isso as barras não somam 100% — Recorrente 30 + Não recorrente fecham a base."
         carregando={q.isLoading}
         erro={erro}
         nota={
@@ -232,6 +239,82 @@ export function RecorrenciaConteudo() {
           />
         )}
       </Painel>
+
+      {/*
+        OS RECORRENTES, UM A UM — pedido da Manutenção em 25/11/2026: clicar em
+        "96 Recorrente 30" e ver os 96, com o reparo do mês e o anterior. Sai da
+        mesma consulta das barras, então a contagem bate por construção.
+        Nome do cliente entra (liberado pela Manutenção em 26/11/2026: o dado já
+        aparece em Protocolos); endereço e telefone continuam só lá.
+      */}
+      <Painel
+        titulo={classeEmFoco ? `Reparos recorrentes · ${classeEmFoco}` : 'Reparos recorrentes'}
+        classe="v-tabela"
+        soTabela
+        semQuebra
+        descricao="O reparo do mês e, para cada janela (30D = até 30 dias antes, 60D = 31 a 60, 90D = 61 a 90), o reparo de cliente mais recente do mesmo login PPPoE — preventiva não entra. Clique numa classe no gráfico acima para ver só ela."
+        carregando={q.isLoading}
+        erro={erro}
+        textoVazio={classeEmFoco === 'Não recorrente' ? 'A lista mostra só os recorrentes — escolha uma classe de recorrente no gráfico.' : 'Nenhum reparo recorrente neste recorte.'}
+        nota="Quem atendeu = executor da agenda (quem foi ao cliente). Solução = a registrada no protocolo anterior."
+        tabela={{
+          ordenavel: true,
+          colunas: [
+            { chave: 'classe', rotulo: 'Classe' },
+            { chave: 'login', rotulo: 'Login' },
+            { chave: 'cliente', rotulo: 'Cliente' },
+            { chave: 'protocolo', rotulo: 'Reparo do mês' },
+            { chave: 'criado', rotulo: 'Aberto em', ordenarPor: '_criado' },
+            { chave: 'tipo', rotulo: 'Tipo' },
+            { chave: 'status', rotulo: 'Status' },
+            { chave: 'executor', rotulo: 'Quem atendeu' },
+            { chave: 'protocoloAnterior', rotulo: 'Protocolo 30D', dicaCabecalho: 'Reparo mais recente até 30 dias antes do reparo do mês; (+n) = outros na mesma janela' },
+            { chave: 'criadoAnterior', rotulo: 'Aberto em', ordenarPor: '_criadoAnterior' },
+            { chave: 'tipoAnterior', rotulo: 'Tipo 30D' },
+            { chave: 'diasEntre', rotulo: 'Dias entre', alinhar: 'dir', dicaCabecalho: 'Dias de calendário entre a abertura do 30D e a do reparo do mês' },
+            { chave: 'executorAnterior', rotulo: 'Quem atendeu 30D' },
+            { chave: 'solucaoAnterior', rotulo: 'Solução 30D' },
+            { chave: 'protocolo60', rotulo: 'Protocolo 60D', dicaCabecalho: 'Reparo mais recente entre 31 e 60 dias antes; (+n) = outros na mesma janela' },
+            { chave: 'criado60', rotulo: 'Aberto em', ordenarPor: '_criado60' },
+            { chave: 'tipo60', rotulo: 'Tipo 60D' },
+            { chave: 'protocolo90', rotulo: 'Protocolo 90D', dicaCabecalho: 'Reparo mais recente entre 61 e 90 dias antes; (+n) = outros na mesma janela' },
+            { chave: 'criado90', rotulo: 'Aberto em', ordenarPor: '_criado90' },
+            { chave: 'tipo90', rotulo: 'Tipo 90D' },
+            { chave: 'bairro', rotulo: 'Bairro' },
+            { chave: 'cidade', rotulo: 'Cidade' },
+          ],
+          linhas: (d?.recorrentes ?? [])
+            .filter((r) => !classeEmFoco || cumpreClasseRec(r.classe, classeEmFoco))
+            .map((r) => ({
+              _criado: r.criado,
+              _criadoAnterior: r.criadoAnterior ?? '',
+              classe: r.classe,
+              login: r.login,
+              cliente: r.cliente ?? '—',
+              protocolo: r.protocolo,
+              criado: fmtDataHora(r.criado),
+              tipo: r.tipo ?? '—',
+              status: r.status ?? '—',
+              executor: r.executor ?? '—',
+              _criado60: r.criado60 ?? '',
+              _criado90: r.criado90 ?? '',
+              protocoloAnterior: comMais(r.protocoloAnterior, r.qtd30),
+              protocolo60: comMais(r.protocolo60, r.qtd60),
+              criado60: r.criado60 ? fmtDataHora(r.criado60) : '—',
+              tipo60: r.tipo60 ?? '—',
+              protocolo90: comMais(r.protocolo90, r.qtd90),
+              criado90: r.criado90 ? fmtDataHora(r.criado90) : '—',
+              tipo90: r.tipo90 ?? '—',
+              criadoAnterior: r.criadoAnterior ? fmtDataHora(r.criadoAnterior) : '—',
+              tipoAnterior: r.tipoAnterior ?? '—',
+              diasEntre: r.diasEntre ?? '—',
+              executorAnterior: r.executorAnterior ?? '—',
+              solucaoAnterior: r.solucaoAnterior ?? '—',
+              bairro: r.bairro ?? '—',
+              cidade: r.cidade ?? '—',
+            })),
+        }}
+      />
 
       <div className="faixa dupla">
         <Painel

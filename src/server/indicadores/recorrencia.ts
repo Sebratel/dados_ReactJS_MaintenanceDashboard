@@ -9,7 +9,8 @@ import {
   TIPOS_FORA_DA_RECORRENCIA,
   TIPOS_PREVENTIVOS,
 } from '@/config/regras-negocio'
-import { CLASSE_REC_POR_CODIGO, type Filtros } from '@/lib/filtros'
+import { CLASSE_REC_POR_CODIGO, cumpreClasseRec, type Filtros } from '@/lib/filtros'
+import { montarFrom } from './base'
 
 /**
  * Reincidência e recorrência de clientes (docs/01 §5).
@@ -94,6 +95,94 @@ type LinhaRecorrencia = {
   clientes: number
 }
 
+type LinhaLoginRecorrencia = Omit<LinhaRecorrencia, 'clientes'> & {
+  instalacao: string
+  protocolo: string
+  criado: string
+  protocolo_ant: string | null
+  criado_ant: string | null
+  dias_entre: number | null
+  q30: number
+  q60: number
+  q90: number
+  protocolo_60: string | null
+  criado_60: string | null
+  protocolo_90: string | null
+  criado_90: string | null
+}
+
+/**
+ * Um login recorrente no mês: o reparo do mês e o ANTERIOR do mesmo login.
+ * Pedido da Manutenção em 25/11/2026 — clicar em "96 Recorrente 30" e ver
+ * quais são. Sai da MESMA consulta que conta a classe, então a lista bate com
+ * a barra por construção; a de Protocolos ("Retorno do reparo") usa a
+ * distância entre reparos, que é outra regra, e não bateria.
+ */
+export type ReparoRecorrente = {
+  classe: ClasseRecorrencia
+  mes: string
+  login: string
+  /** nome do cliente — liberado em 26/11/2026 (já aparece em Protocolos) */
+  cliente: string | null
+  cidade: string | null
+  bairro: string | null
+  protocolo: string
+  criado: string
+  tipo: string | null
+  status: string | null
+  executor: string | null
+  protocoloAnterior: string | null
+  criadoAnterior: string | null
+  diasEntre: number | null
+  tipoAnterior: string | null
+  executorAnterior: string | null
+  solucaoAnterior: string | null
+  /**
+   * reparos de cliente em cada janela exclusiva (30D = até 30 dias antes;
+   * 60D = 31–60; 90D = 61–90). Só as janelas que a classe exige vêm
+   * preenchidas: 60D em Recorrente 60/90, 90D em Recorrente 90.
+   */
+  qtd30: number
+  qtd60: number
+  qtd90: number
+  /** o mais recente da janela 31–60 dias e o da 61–90 (o de 30D é o "anterior") */
+  protocolo60: string | null
+  criado60: string | null
+  tipo60: string | null
+  protocolo90: string | null
+  criado90: string | null
+  tipo90: string | null
+}
+
+/**
+ * Tipo, status, executor e solução de uma lista curta de protocolos — os dos
+ * pares de recorrentes (~100 logins por mês, o dobro de protocolos). Fica
+ * fora da consulta principal porque o LATERAL da agenda sobre o universo
+ * inteiro custaria segundos para servir a poucas linhas.
+ */
+async function detalhesDosProtocolos(protocolos: string[]) {
+  type Detalhe = {
+    protocolo: string
+    tipo: string | null
+    status: string | null
+    executor: string | null
+    solucao: string | null
+    cliente: string | null
+  }
+  const mapa = new Map<string, Detalhe>()
+  if (!protocolos.length) return { mapa, ms: 0 }
+  const r = await consultarErp<Detalhe>(
+    /* sql */ `
+    SELECT ai.protocol::text AS protocolo, it.title AS tipo, st.title AS status,
+           s.instalador AS executor, ss.title AS solucao, p.name AS cliente
+    ${montarFrom({ agenda: true, solicitacao: true })}
+    WHERE ai.protocol = any($1::bigint[])`,
+    [[...new Set(protocolos)]]
+  )
+  for (const x of r.rows) mapa.set(x.protocolo, x)
+  return { mapa, ms: r.ms }
+}
+
 export type ItemClasse<T extends string> = { classe: T; clientes: number; share: number }
 
 export type ItemDimensaoRecorrencia = {
@@ -154,6 +243,8 @@ export type ResultadoRecorrencia = {
     porBairro: ItemDimensaoRecorrencia[]
     porCatalogo: ItemDimensaoRecorrencia[]
     porMes: PontoMesRecorrencia[]
+    /** todos os recorrentes do recorte (as três classes); a tela filtra pelo clique */
+    recorrentes: ReparoRecorrente[]
   }
   meta: {
     /** protocolos sem login PPPoE, que caíram no fallback por service tag */
@@ -247,6 +338,7 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
       -- pareceriam não ter histórico e seriam classificados como não
       -- reincidentes por falta de dado, não por ausência de chamado.
       SELECT a.id,
+             ai.protocol AS protocolo,
              ai.client_id,
              a.created,
              ai.contract_service_tag_id,
@@ -355,7 +447,37 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
                PARTITION BY u.instalacao ORDER BY u.created
                RANGE BETWEEN interval '90 days' PRECEDING
                          AND interval '1 microsecond' PRECEDING
-             )::int AS c90
+             )::int AS c90,
+             -- o reparo ANTERIOR do mesmo login (preventiva fora, como nas
+             -- contagens): é o par "reparo do mês × anterior" que a tabela de
+             -- recorrentes mostra (pedido da Manutenção em 25/11/2026)
+             lag(u.protocolo) OVER (PARTITION BY u.instalacao ORDER BY u.created, u.id) AS protocolo_ant,
+             lag(u.created)   OVER (PARTITION BY u.instalacao ORDER BY u.created, u.id) AS criado_ant,
+             -- O MAIS RECENTE DE CADA JANELA EXCLUSIVA (pedido de 26/11/2026:
+             -- colunas Protocolo 30D / 60D / 90D). Mesmos limites de q60 e q90
+             -- abaixo — 60D = [60 dias, 30 dias) antes, 90D = [90, 60) —, então a
+             -- coluna preenchida bate com a classe por construção. O 30D é o
+             -- lag acima: para quem tem q30 > 0 o anterior imediato cai nele.
+             last_value(u.protocolo) OVER (
+               PARTITION BY u.instalacao ORDER BY u.created
+               RANGE BETWEEN interval '60 days' PRECEDING
+                         AND interval '30 days 1 microsecond' PRECEDING
+             ) AS protocolo_60,
+             last_value(u.created) OVER (
+               PARTITION BY u.instalacao ORDER BY u.created
+               RANGE BETWEEN interval '60 days' PRECEDING
+                         AND interval '30 days 1 microsecond' PRECEDING
+             ) AS criado_60,
+             last_value(u.protocolo) OVER (
+               PARTITION BY u.instalacao ORDER BY u.created
+               RANGE BETWEEN interval '90 days' PRECEDING
+                         AND interval '60 days 1 microsecond' PRECEDING
+             ) AS protocolo_90,
+             last_value(u.created) OVER (
+               PARTITION BY u.instalacao ORDER BY u.created
+               RANGE BETWEEN interval '90 days' PRECEDING
+                         AND interval '60 days 1 microsecond' PRECEDING
+             ) AS criado_90
         FROM universo u
        WHERE NOT u.eh_preventiva
     ),
@@ -375,6 +497,16 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
              b.catalogo,
              to_char(date_trunc('month', b.created), 'YYYY-MM') AS mes,
              b.instalacao,
+             b.protocolo::text AS protocolo,
+             to_char(b.created, 'YYYY-MM-DD HH24:MI') AS criado,
+             b.protocolo_ant::text AS protocolo_ant,
+             to_char(b.criado_ant, 'YYYY-MM-DD HH24:MI') AS criado_ant,
+             (b.created::date - b.criado_ant::date)::int AS dias_entre,
+             b.q30, b.q60, b.q90,
+             b.protocolo_60::text AS protocolo_60,
+             to_char(b.criado_60, 'YYYY-MM-DD HH24:MI') AS criado_60,
+             b.protocolo_90::text AS protocolo_90,
+             to_char(b.criado_90, 'YYYY-MM-DD HH24:MI') AS criado_90,
              -- REINCIDENCIA: alternativa, da janela mais distante para a mais
              -- proxima (mesma precedencia do SWITCH do DAX)
              CASE
@@ -393,12 +525,95 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
              END AS classe_recorrencia
         FROM base b
     )
+    -- UMA LINHA POR (login, mês), e não mais o GROUP BY: a tabela de
+    -- recorrentes precisa do protocolo de cada login. As contagens saem iguais
+    -- somando em JS — base tem uma linha por (instalação, mês) (rn_mes = 1),
+    -- então contar linhas é o mesmo que o count(DISTINCT instalacao) de antes.
     SELECT classe_reincidencia, classe_recorrencia, cidade, bairro, catalogo, mes,
-           count(DISTINCT instalacao)::int AS clientes
-      FROM classificado
-     GROUP BY 1, 2, 3, 4, 5, 6`
+           instalacao, protocolo, criado, protocolo_ant, criado_ant, dias_entre,
+           q30, q60, q90, protocolo_60, criado_60, protocolo_90, criado_90
+      FROM classificado`
 
-  const { rows, ms } = await consultarErp<LinhaRecorrencia>(sql, params)
+  const { rows: porLogin, ms: msLogin } = await consultarErp<LinhaLoginRecorrencia>(sql, params)
+
+  const grupos = new Map<string, LinhaRecorrencia>()
+  for (const l of porLogin) {
+    const k = [l.classe_reincidencia, l.classe_recorrencia, l.cidade, l.bairro, l.catalogo, l.mes].join('|')
+    const g = grupos.get(k)
+    if (g) g.clientes++
+    else
+      grupos.set(k, {
+        classe_reincidencia: l.classe_reincidencia,
+        classe_recorrencia: l.classe_recorrencia,
+        cidade: l.cidade,
+        bairro: l.bairro,
+        catalogo: l.catalogo,
+        mes: l.mes,
+        clientes: 1,
+      })
+  }
+  const rows = [...grupos.values()]
+
+  // os recorrentes, com os dados dos dois protocolos do par
+  const recorrentesLogin = porLogin.filter((l) => l.classe_recorrencia !== 'Não recorrente')
+  const det = await detalhesDosProtocolos(
+    recorrentesLogin
+      .flatMap((l) => [l.protocolo, l.protocolo_ant, l.protocolo_60, l.protocolo_90])
+      .filter((p): p is string => Boolean(p))
+  )
+  const ms = msLogin + det.ms
+  const recorrentesLista: ReparoRecorrente[] = recorrentesLogin
+    .map((l) => {
+      /*
+        SÓ AS JANELAS QUE A CLASSE EXIGE (Manutenção, 26/11/2026). Recorrência é
+        sequência sem buraco: 90D só vale se houve 30D e 60D. Um "Recorrente 30"
+        com reparo a 61–90 dias e nada a 31–60 é REINCIDENTE nessa janela, não
+        recorrente — mostrar o 90D ali misturava os dois conceitos.
+      */
+      const com60 = l.classe_recorrencia === 'Recorrente 60' || l.classe_recorrencia === 'Recorrente 90'
+      const com90 = l.classe_recorrencia === 'Recorrente 90'
+      if (!com60) {
+        l.protocolo_60 = null
+        l.criado_60 = null
+        l.q60 = 0
+      }
+      if (!com90) {
+        l.protocolo_90 = null
+        l.criado_90 = null
+        l.q90 = 0
+      }
+      const atual = det.mapa.get(l.protocolo)
+      const ant = l.protocolo_ant ? det.mapa.get(l.protocolo_ant) : undefined
+      return {
+        classe: l.classe_recorrencia,
+        mes: l.mes,
+        login: l.instalacao,
+        cliente: atual?.cliente ?? null,
+        cidade: l.cidade,
+        bairro: l.bairro,
+        protocolo: l.protocolo,
+        criado: l.criado,
+        tipo: atual?.tipo ?? null,
+        status: atual?.status ?? null,
+        executor: atual?.executor ?? null,
+        protocoloAnterior: l.protocolo_ant,
+        criadoAnterior: l.criado_ant,
+        diasEntre: l.dias_entre,
+        tipoAnterior: ant?.tipo ?? null,
+        executorAnterior: ant?.executor ?? null,
+        solucaoAnterior: ant?.solucao ?? null,
+        qtd30: l.q30,
+        qtd60: l.q60,
+        qtd90: l.q90,
+        protocolo60: l.protocolo_60,
+        criado60: l.criado_60,
+        tipo60: l.protocolo_60 ? (det.mapa.get(l.protocolo_60)?.tipo ?? null) : null,
+        protocolo90: l.protocolo_90,
+        criado90: l.criado_90,
+        tipo90: l.protocolo_90 ? (det.mapa.get(l.protocolo_90)?.tipo ?? null) : null,
+      }
+    })
+    .sort((a, b) => b.criado.localeCompare(a.criado))
 
   /**
    * Diagnóstico da ponte do PPPoE: quantos protocolos do recorte não tinham
@@ -470,13 +685,27 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
   const classeAlvo = f.classeRec ? CLASSE_REC_POR_CODIGO[f.classeRec] : null
   /** total do recorte SEM o filtro de classe — denominador do painel de classes */
   let baseSemClasse = 0
+  /**
+   * As classes DENTRO do recorte — é daqui que saem os cartões. `recorMap`
+   * soma todas as classes (o gráfico precisa das quatro barras), e os cartões
+   * liam dele com `clientesBase` já recortado: com "Recorrente 30" em foco,
+   * 119 − 1.801 não recorrentes = −1.682 logins e taxa de −1.413% (achado pela
+   * Manutenção em 26/11/2026).
+   */
+  const recorNoRecorte = new Map<string, number>()
 
   for (const r of rows) {
     const n = r.clientes
     baseSemClasse += n
-    recorMap.set(r.classe_recorrencia, (recorMap.get(r.classe_recorrencia) ?? 0) + n)
-    if (classeAlvo && r.classe_recorrencia !== classeAlvo) continue
+    // acumulado: a linha soma em toda classe que ela cumpre (ver cumpreClasseRec)
+    for (const c of ORDEM_RECOR) {
+      if (cumpreClasseRec(r.classe_recorrencia, c)) recorMap.set(c, (recorMap.get(c) ?? 0) + n)
+    }
+    if (classeAlvo && !cumpreClasseRec(r.classe_recorrencia, classeAlvo)) continue
     clientesBase += n
+    for (const c of ORDEM_RECOR) {
+      if (cumpreClasseRec(r.classe_recorrencia, c)) recorNoRecorte.set(c, (recorNoRecorte.get(c) ?? 0) + n)
+    }
     reincMap.set(r.classe_reincidencia, (reincMap.get(r.classe_reincidencia) ?? 0) + n)
 
     const ehRei = r.classe_reincidencia !== 'Não Reincidente'
@@ -504,7 +733,7 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
     taxa(mapa.get(classe) ?? 0, clientesBase)
 
   const reincidentes = clientesBase - (reincMap.get('Não Reincidente') ?? 0)
-  const recorrentes = clientesBase - (recorMap.get('Não recorrente') ?? 0)
+  const recorrentes = clientesBase - (recorNoRecorte.get('Não recorrente') ?? 0)
 
   const paraDim = (
     m: Map<string, { c: number; rei: number; rec: number }>
@@ -531,17 +760,18 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
         pctReincidente30: pct('Reincidente 30', reincMap as Map<string, number>),
         pctReincidente60: pct('Reincidente 60', reincMap as Map<string, number>),
         pctReincidente90: pct('Reincidente 90', reincMap as Map<string, number>),
-        pctRecorrente30: pct('Recorrente 30', recorMap as Map<string, number>),
-        pctRecorrente60: pct('Recorrente 60', recorMap as Map<string, number>),
-        pctRecorrente90: pct('Recorrente 90', recorMap as Map<string, number>),
+        pctRecorrente30: pct('Recorrente 30', recorNoRecorte),
+        pctRecorrente60: pct('Recorrente 60', recorNoRecorte),
+        pctRecorrente90: pct('Recorrente 90', recorNoRecorte),
       },
       porClasseReincidencia: ORDEM_REINC.map((classe) => ({
         classe,
         clientes: reincMap.get(classe) ?? 0,
         share: taxa(reincMap.get(classe) ?? 0, clientesBase) ?? 0,
       })),
-      // share sobre `baseSemClasse`: as quatro barras continuam somando 100%
-      // mesmo com uma classe selecionada — ver a nota do cross-filter acima.
+      // share sobre `baseSemClasse`, mesmo com uma classe selecionada — ver a
+      // nota do cross-filter acima. As barras são ACUMULADAS (26/11/2026), então
+      // não somam 100%: "Recorrente 30" + "Não recorrente" é que fecham a base.
       porClasseRecorrencia: ORDEM_RECOR.map((classe) => ({
         classe,
         clientes: recorMap.get(classe) ?? 0,
@@ -560,6 +790,7 @@ export async function obterRecorrencia(f: Filtros): Promise<ResultadoRecorrencia
           taxaRecorrencia: taxa(v.rec, v.c),
         }))
         .sort((a, b) => a.mes.localeCompare(b.mes)),
+      recorrentes: recorrentesLista,
     },
     meta: {
       protocolosSemLogin: diag.rows[0]?.sem_login ?? 0,

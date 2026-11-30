@@ -40,6 +40,16 @@ export function fmtHoras(horas: number | null | undefined): string {
   return `${p(h)}:${p(m)}:${p(s)}`
 }
 
+/**
+ * Horas decimais → HH:MM ("20:05"). Rótulo de ponto em gráfico: a leitura de
+ * relógio que a Manutenção usa, sem os segundos que não cabem num ponto.
+ */
+export function fmtHorasMinutos(horas: number | null | undefined): string {
+  if (horas === null || horas === undefined || !Number.isFinite(horas)) return '—'
+  const totalMin = Math.round(horas * 60)
+  return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`
+}
+
 /** Versão curta para eixos: "16,6h" */
 export function fmtHorasCurto(horas: number | null | undefined): string {
   if (horas === null || horas === undefined || !Number.isFinite(horas)) return '—'

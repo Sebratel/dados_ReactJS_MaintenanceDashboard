@@ -220,6 +220,14 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     console.error('[api/protocolos]', msg)
+    // mesmo tratamento da rota de indicadores: tempo esgotado no ERP é 504 e
+    // o front não repete
+    if (/statement timeout|canceling statement/i.test(msg)) {
+      return NextResponse.json(
+        { erro: 'O ERP está lento agora e a consulta passou de 60 s. Tente de novo em alguns minutos.', detalhe: msg },
+        { status: 504 }
+      )
+    }
     const operacional =
       /ETIMEDOUT|ECONNREFUSED|password authentication|permission denied|Variável de ambiente/i.test(
         msg
