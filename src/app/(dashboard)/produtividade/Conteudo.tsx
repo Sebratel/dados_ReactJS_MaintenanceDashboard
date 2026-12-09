@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { parsearFiltros } from '@/lib/filtros'
-import { useProdutividade } from '@/lib/useIndicador'
+import { useProdutividade, useVisitasProdutividade } from '@/lib/useIndicador'
 import { Painel } from '@/components/Painel'
 import { Segmentado } from '@/components/Segmentado'
 import { StatTile } from '@/components/kpi/StatTile'
@@ -13,8 +13,8 @@ import { SerieAssertividade } from '@/components/charts/SerieAssertividade'
 import { RankingComposto } from '@/components/charts/RankingComposto'
 import { RankingSimples } from '@/components/charts/RankingSimples'
 import { fmtDec, fmtFracaoPct, fmtInt, fmtData, fmtPeriodo } from '@/lib/formato'
-import { agruparProdutividade } from '@/lib/agregarPeriodo'
-import type { PontoProdutividadeDia } from '@/server/indicadores/produtividade'
+import { agruparProdutividade, inicioDoPeriodo } from '@/lib/agregarPeriodo'
+import type { PontoProdutividadeDia, ResultadoVisita, Visita } from '@/server/indicadores/produtividade'
 
 const NOME_PERIODO = { dia: 'dia', semana: 'semana', mes: 'mês' } as const
 
@@ -36,6 +36,29 @@ type Ordem = (typeof ORDENS)[number]['id']
  */
 const GRUPOS_ABONAVEIS = ['Clima', 'Cliente', 'Infra'] as const
 
+/**
+ * O CLIQUE NUM GRÁFICO (pedido da Manutenção em 09/12/2026): "clicou em
+ * 'Cliente reagenda = 31', a tabela mostra os 31". Uma seleção por vez;
+ * clicar de novo no mesmo pedaço desfaz. `resultado` vem do pedaço colorido
+ * da barra (verde/vermelho/âmbar) — null é a barra inteira.
+ */
+type Selecao = {
+  tipo: 'periodo' | 'tecnico' | 'motivo' | 'base' | 'catalogo'
+  valor: string
+  rotulo: string
+  resultado: ResultadoVisita | null
+}
+
+const NOME_SELECAO: Record<Selecao['tipo'], string> = {
+  periodo: 'Período',
+  tecnico: 'Técnico',
+  motivo: 'Motivo',
+  base: 'Base',
+  catalogo: 'Catálogo',
+}
+
+const TITULO_LISTA = 'Visitas do recorte'
+
 export function ProdutividadeConteudo() {
   const sp = useSearchParams()
   const filtros = useMemo(() => parsearFiltros(Object.fromEntries(sp.entries())), [sp])
@@ -44,6 +67,10 @@ export function ProdutividadeConteudo() {
   const [abonados, setAbonados] = useState<Set<string>>(new Set())
 
   const q = useProdutividade(filtros)
+  const qv = useVisitasProdutividade(filtros)
+  const [selecao, setSelecao] = useState<Selecao | null>(null)
+  // recorte novo (filtro, período, granularidade) = seleção velha não vale mais
+  useEffect(() => setSelecao(null), [sp])
   // com mês pendente o servidor devolve `data` vazio: não é zero, é "ainda não"
   const d = (q.data?.meta.pendentes?.length ?? 0) > 0 ? undefined : q.data?.data
   const t = d?.total
@@ -162,6 +189,57 @@ export function ProdutividadeConteudo() {
   )
 
   const totalAbonado = tecnicos.reduce((s, x) => s + x.abonado, 0)
+
+  /** clicar no mesmo pedaço de novo desfaz; selecionar leva até a lista */
+  const selecionar = (nova: Selecao) => {
+    const mesma =
+      selecao &&
+      selecao.tipo === nova.tipo &&
+      selecao.valor === nova.valor &&
+      selecao.resultado === nova.resultado
+    setSelecao(mesma ? null : nova)
+    if (!mesma) {
+      document
+        .querySelector(`section[aria-label="${TITULO_LISTA}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  const rotuloMotivo = useMemo(
+    () => new Map((d?.motivos ?? []).map((m) => [m.codigo, m.rotulo])),
+    [d?.motivos]
+  )
+
+  /**
+   * A lista filtrada pelo clique. As regras de cada corte são as MESMAS dos
+   * contadores — por isso o número de linhas fecha com o da barra:
+   * - técnico: executor OU auxiliar, porque a produção dele conta a dupla;
+   * - base/catálogo vazios caem em "(sem base)"/"(sem catalogo)", como no gráfico;
+   * - período: o dia da visita cai no período do ponto clicado.
+   */
+  const visitasPendentes = qv.data?.meta.pendentes ?? []
+  const todasVisitas: Visita[] = useMemo(
+    () => (visitasPendentes.length ? [] : (qv.data?.data ?? [])),
+    [qv.data, visitasPendentes.length]
+  )
+  const visitas = useMemo(() => {
+    if (!selecao) return todasVisitas
+    return todasVisitas.filter((v) => {
+      if (selecao.resultado && v.resultado !== selecao.resultado) return false
+      switch (selecao.tipo) {
+        case 'motivo':
+          return v.motivo === selecao.valor
+        case 'tecnico':
+          return v.tecnico === selecao.valor || v.auxiliar === selecao.valor
+        case 'base':
+          return (v.base ?? '(sem base)') === selecao.valor
+        case 'catalogo':
+          return (v.catalogo ?? '(sem catalogo)') === selecao.valor
+        case 'periodo':
+          return inicioDoPeriodo(v.dia, g) === selecao.valor
+      }
+    })
+  }, [todasVisitas, selecao, g])
 
   /** fora do GRÁFICO pelo corte de amostra — a tabela sempre tem todos */
   const tecnicosOcultos = cortaAmostra && !semAmostra ? tecnicos.length - comAmostra.length : 0
@@ -300,7 +378,21 @@ export function ProdutividadeConteudo() {
           })),
         }}
       >
-        {d && <ComposicaoDiaria dados={serieAgrupada} granularidade={g} />}
+        {d && (
+          <ComposicaoDiaria
+            dados={serieAgrupada}
+            granularidade={g}
+            selecionado={selecao?.tipo === 'periodo' ? selecao.valor : null}
+            aoClicar={(dia, resultado) =>
+              selecionar({
+                tipo: 'periodo',
+                valor: dia,
+                rotulo: g === 'dia' ? fmtData(dia) : fmtPeriodo(dia, g),
+                resultado,
+              })
+            }
+          />
+        )}
       </Painel>
 
       <Painel
@@ -322,7 +414,21 @@ export function ProdutividadeConteudo() {
           })),
         }}
       >
-        {d && <SerieAssertividade dados={serieAgrupada} granularidade={g} />}
+        {d && (
+          <SerieAssertividade
+            dados={serieAgrupada}
+            granularidade={g}
+            selecionado={selecao?.tipo === 'periodo' ? selecao.valor : null}
+            aoClicar={(dia) =>
+              selecionar({
+                tipo: 'periodo',
+                valor: dia,
+                rotulo: g === 'dia' ? fmtData(dia) : fmtPeriodo(dia, g),
+                resultado: null,
+              })
+            }
+          />
+        )}
       </Painel>
 
       <div className="titulo-grupo">
@@ -487,6 +593,10 @@ export function ProdutividadeConteudo() {
             }))}
             rotuloEixo="Técnico"
             realce={ordem === 'improdutivo' ? 'improdutivo' : 'assertividade'}
+            selecionado={selecao?.tipo === 'tecnico' ? selecao.valor : null}
+            aoClicar={(tecnico, resultado) =>
+              selecionar({ tipo: 'tecnico', valor: tecnico, rotulo: tecnico, resultado })
+            }
           />
         )}
       </Painel>
@@ -524,6 +634,19 @@ export function ProdutividadeConteudo() {
                 share: m.share,
                 detalhe: `${m.codigo} · família ${m.grupo}`,
               }))}
+              selecionado={
+                selecao?.tipo === 'motivo' ? (rotuloMotivo.get(selecao.valor) ?? null) : null
+              }
+              aoClicar={(rotulo) => {
+                const m = d.motivos.find((x) => x.rotulo === rotulo)
+                if (m)
+                  selecionar({
+                    tipo: 'motivo',
+                    valor: m.codigo,
+                    rotulo: `${m.rotulo} (${m.codigo})`,
+                    resultado: null,
+                  })
+              }}
             />
           )}
         </Painel>
@@ -562,6 +685,10 @@ export function ProdutividadeConteudo() {
                 assertividadeCampo: b.assertividadeCampo,
               }))}
               rotuloEixo="Base"
+              selecionado={selecao?.tipo === 'base' ? selecao.valor : null}
+              aoClicar={(base, resultado) =>
+                selecionar({ tipo: 'base', valor: base, rotulo: base, resultado })
+              }
             />
           )}
         </Painel>
@@ -612,9 +739,93 @@ export function ProdutividadeConteudo() {
               assertividadeCampo: x.assertividadeCampo,
             }))}
             rotuloEixo="Catálogo"
+            selecionado={selecao?.tipo === 'catalogo' ? selecao.valor : null}
+            aoClicar={(catalogo, resultado) =>
+              selecionar({ tipo: 'catalogo', valor: catalogo, rotulo: catalogo, resultado })
+            }
           />
         )}
       </Painel>
+
+      {/*
+        AS VISITAS POR TRÁS DE CADA BARRA (pedido da Manutenção em 09/12/2026).
+        Uma linha por VISITA, não por protocolo — o mesmo grão dos contadores:
+        um protocolo que perdeu duas visitas aparece duas vezes, cada uma com o
+        seu código e o seu técnico, e a lista filtrada tem sempre o número que
+        o gráfico mostra. Sai dos mesmos meses guardados no servidor; o clique
+        filtra aqui na tela.
+      */}
+      <Painel
+        titulo={TITULO_LISTA}
+        classe="v-cheia"
+        soTabela
+        semQuebra
+        limiteTela={500}
+        carregando={
+          qv.isLoading || (visitasPendentes.length > 0 && (qv.data?.meta.falharam.length ?? 0) === 0)
+        }
+        erro={qv.error ? String(qv.error.message) : null}
+        textoVazio={selecao ? 'Nenhuma visita nesta seleção.' : 'Sem visitas no recorte.'}
+        descricao={
+          selecao
+            ? `${NOME_SELECAO[selecao.tipo]}: ${selecao.rotulo}${
+                selecao.resultado ? ` · ${selecao.resultado}` : ''
+              } — ${fmtInt(visitas.length)} ${visitas.length === 1 ? 'visita' : 'visitas'}`
+            : `Todas as ${fmtInt(visitas.length)} visitas do recorte. Clique numa barra, num pedaço colorido ou no nome do técnico para ver só aquelas.`
+        }
+        acoes={
+          selecao ? (
+            <button
+              type="button"
+              className="btn-cab"
+              onClick={() => setSelecao(null)}
+              title="Volta a mostrar todas as visitas do recorte"
+            >
+              × limpar seleção
+            </button>
+          ) : undefined
+        }
+        nota={
+          <>
+            Uma linha por visita: protocolo que perdeu duas visitas aparece duas vezes, cada
+            uma com o seu motivo e o seu técnico. Técnico inclui as visitas em que ele foi
+            auxiliar, como na produção dele. Hora: improdutiva = hora do relato; produtivo =
+            hora do encerramento; sem ação = horário marcado na agenda.
+            {abonados.size > 0 &&
+              ' O abono muda só a assertividade do técnico — a lista continua mostrando todas as visitas.'}
+          </>
+        }
+        tabela={{
+          ordenavel: true,
+          colunas: [
+            { chave: 'protocolo', rotulo: 'Protocolo' },
+            { chave: 'dia', rotulo: 'Dia', ordenarPor: 'quando' },
+            { chave: 'hora', rotulo: 'Hora', ordenarPor: 'quando' },
+            { chave: 'resultado', rotulo: 'Resultado' },
+            { chave: 'motivo', rotulo: 'Motivo' },
+            { chave: 'tecnico', rotulo: 'Técnico' },
+            { chave: 'auxiliar', rotulo: 'Auxiliar' },
+            { chave: 'base', rotulo: 'Base' },
+            { chave: 'catalogo', rotulo: 'Catálogo' },
+            { chave: 'tipo', rotulo: 'Tipo' },
+            { chave: 'status', rotulo: 'Status do protocolo' },
+          ],
+          linhas: visitas.map((v) => ({
+            protocolo: v.protocolo,
+            dia: fmtData(v.dia),
+            hora: v.hora ?? '—',
+            quando: `${v.dia} ${v.hora ?? ''}`,
+            resultado: v.resultado,
+            motivo: v.motivo ? `${v.motivo} · ${rotuloMotivo.get(v.motivo) ?? v.motivo}` : '—',
+            tecnico: v.tecnico ?? '—',
+            auxiliar: v.auxiliar ?? '—',
+            base: v.base ?? '—',
+            catalogo: v.catalogo ?? '—',
+            tipo: v.tipo ?? '—',
+            status: v.status ?? '—',
+          })),
+        }}
+      />
     </div>
   )
 }

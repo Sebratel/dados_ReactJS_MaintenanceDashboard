@@ -41,6 +41,8 @@ export function RankingComposto({
   altura,
   rotuloEixo = 'Categoria',
   realce = 'assertividade',
+  aoClicar,
+  selecionado = null,
 }: {
   dados: ItemComposto[]
   altura?: number
@@ -56,7 +58,17 @@ export function RankingComposto({
    */
   realce?: 'assertividade' | 'improdutivo'
   rotuloEixo?: string
+  /**
+   * Clique na barra ou no nome (pedido de 09/12/2026: abrir as visitas).
+   * `resultado` diz qual pedaço foi clicado; clicando no NOME vem null — a
+   * barra inteira.
+   */
+  aoClicar?: (rotulo: string, resultado: 'Produtivo' | 'Improdutivo' | 'Sem ação' | null) => void
+  /** rótulo em foco — os demais esmaecem, como no RankingSimples */
+  selecionado?: string | null
 }) {
+  // fora do useMemo: o clique precisa da MESMA ordem que as barras
+  const ordenadoClique = useMemo(() => [...dados].reverse(), [dados])
 
   const option = useMemo(() => {
     const tk = lerTokens()
@@ -80,7 +92,11 @@ export function RankingComposto({
       name: nome,
       type: 'bar' as const,
       stack: 'desfecho',
-      data: ordenado.map(pega),
+      data: ordenado.map((d) => ({
+        value: pega(d),
+        // esmaece em vez de esconder: o contexto continua legível
+        itemStyle: { opacity: selecionado && d.rotulo !== selecionado ? 0.25 : 1 },
+      })),
       itemStyle: {
         color: cor,
         borderRadius: ehPonta ? MARCA.barraDireita4px : 0,
@@ -142,6 +158,7 @@ export function RankingComposto({
         nameGap: 8,
         nameTextStyle: { color: tk.textMuted, fontSize: 0 },
         axisLine: { show: false },
+        triggerEvent: Boolean(aoClicar),
         axisLabel: {
           color: tk.textSecondary,
           fontSize: 11,
@@ -157,7 +174,7 @@ export function RankingComposto({
         serie('Sem ação', tk.statusWarning, (d) => d.semAcao, true),
       ],
     }
-  }, [dados, rotuloEixo, realce])
+  }, [dados, rotuloEixo, realce, selecionado, aoClicar])
 
   // sem altura fixa preenche o card; ~20px por barra é o piso legível
   const minima = Math.max(150, dados.length * 20 + 40)
@@ -167,6 +184,24 @@ export function RankingComposto({
       altura={altura}
       alturaMinima={minima}
       aria-label="Ranking por desfecho das visitas, com assertividade de campo"
+      aoClicar={
+        aoClicar
+          ? (i, s) => {
+              const r = ordenadoClique[i]?.rotulo
+              const resultado = s === 0 ? 'Produtivo' : s === 1 ? 'Improdutivo' : s === 2 ? 'Sem ação' : null
+              if (r) aoClicar(r, resultado)
+            }
+          : undefined
+      }
+      aoClicarEixo={
+        aoClicar
+          ? (texto) => {
+              // o eixo mostra o rótulo SEM emoji (o ✅ das bases)
+              const r = ordenadoClique.find((d) => semEmoji(d.rotulo) === texto)?.rotulo
+              if (r) aoClicar(r, null)
+            }
+          : undefined
+      }
     />
   )
 }

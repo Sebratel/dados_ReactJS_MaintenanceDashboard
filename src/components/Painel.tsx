@@ -97,6 +97,11 @@ export type PainelProps = {
    * É a tabela (o pivô Suporte × Campo, no formato do BI) e o gráfico é o apoio.
    */
   abrirEmTabela?: boolean
+  /**
+   * Quantas linhas DESENHAR. Para lista longa (as visitas de 90 dias passam de
+   * 10 mil): a tela mostra as primeiras e avisa; Copiar e CSV levam todas.
+   */
+  limiteTela?: number
 }
 
 /**
@@ -124,6 +129,7 @@ export function Painel({
   soTabela = false,
   semQuebra = false,
   abrirEmTabela = false,
+  limiteTela,
 }: PainelProps) {
   const [modoEscolhido, setModo] = useState<'grafico' | 'tabela'>(abrirEmTabela ? 'tabela' : 'grafico')
   const modo = soTabela ? 'tabela' : modoEscolhido
@@ -284,7 +290,7 @@ export function Painel({
                 </tr>
               </thead>
               <tbody>
-                {linhasVisiveis.map((l, i) => (
+                {(limiteTela ? linhasVisiveis.slice(0, limiteTela) : linhasVisiveis).map((l, i) => (
                   <tr key={i}>
                     {tabela.colunas.map((c) => {
                       const v = l[c.chave]
@@ -302,6 +308,14 @@ export function Painel({
                     })}
                   </tr>
                 ))}
+                {limiteTela !== undefined && linhasVisiveis.length > limiteTela && (
+                  <tr>
+                    <td colSpan={tabela.colunas.length} className="texto" style={{ opacity: 0.75 }}>
+                      Mostrando {limiteTela} de {linhasVisiveis.length} linhas — Copiar e CSV levam
+                      todas.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

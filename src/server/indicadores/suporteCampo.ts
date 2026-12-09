@@ -14,12 +14,16 @@ export type GrupoEntrada = 'suporte' | 'campo' | 'outros'
 export type LinhaCatalogoEntrada = {
   catalogo: string
   grupo: GrupoEntrada
-  /** protocolos por mês ('YYYY-MM') */
+  /** protocolos por período (a chave de `MesEntrada.mes`) */
   porMes: Record<string, number>
   total: number
 }
 
 export type MesEntrada = {
+  /**
+   * O período. Granularidade mês: 'YYYY-MM' (como sempre foi); dia e semana:
+   * 'YYYY-MM-DD' do início (semana começa na segunda, como o resto da tela).
+   */
   mes: string
   suporte: number
   campo: number
@@ -50,7 +54,9 @@ export type ResultadoSuporteCampo = {
  * esvaziaria um dos lados. Base também não: base vem da agenda de campo, e o
  * que o Suporte resolveu não tem agenda.
  *
- * Sempre por MÊS, como o pivô do BI, qualquer que seja a granularidade.
+ * Segue a GRANULARIDADE da barra desde 09/12/2026 (pedido da Manutenção:
+ * "últimos 7 dias agrupou, o ideal é mostrar dia a dia"). Antes era sempre por
+ * mês, como o pivô do BI — que continua sendo o resultado com "Mês".
  */
 export async function obterSuporteCampo(f: Filtros): Promise<ResultadoSuporteCampo> {
   const params: unknown[] = []
@@ -67,9 +73,12 @@ export async function obterSuporteCampo(f: Filtros): Promise<ResultadoSuporteCam
   const pSuporte = p(CATALOGO_SUPORTE)
   const pCampo = p([...CATALOGOS_MANUTENCAO])
 
+  // valores fixos, não vindos do usuário: o zod já restringe a granularidade
+  const unidade = f.granularidade === 'dia' ? 'day' : f.granularidade === 'semana' ? 'week' : 'month'
+  const formato = f.granularidade === 'mes' ? 'YYYY-MM' : 'YYYY-MM-DD'
   const r = await consultarErp<{ mes: string; catalogo: string; grupo: GrupoEntrada; n: number }>(
     /* sql */ `
-    SELECT to_char(date_trunc('month', a.created), 'YYYY-MM') AS mes,
+    SELECT to_char(date_trunc('${unidade}', a.created), '${formato}') AS mes,
            coalesce(cs.title, '(sem catálogo)') AS catalogo,
            CASE WHEN cs.title = ${pSuporte} THEN 'suporte'
                 WHEN cs.title = any(${pCampo}::text[]) THEN 'campo'

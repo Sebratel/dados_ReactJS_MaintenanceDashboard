@@ -7,7 +7,7 @@ import { obterDetalheHeatmap, obterHeatmap } from './heatmap'
 import { obterSuporteCampo } from './suporteCampo'
 import { obterCoeficiente } from './coeficiente'
 import { obterOpcoesFiltro } from './opcoes'
-import { obterProdutividade } from './produtividade'
+import { obterProdutividade, obterVisitasProdutividade } from './produtividade'
 import { obterRecorrencia } from './recorrencia'
 import { obterPreventivos } from './preventivos'
 import { obterOfensores } from './ofensores'
@@ -68,12 +68,18 @@ export const INDICADORES = {
     fn: obterDetalheAgendamento,
     recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, classeRec: _r, ...resto }: Filtros) => resto,
   },
-  // só período, cidade e bairro mudam o resultado (ver suporteCampo.ts)
+  // só período, granularidade, cidade e bairro mudam o resultado (ver suporteCampo.ts)
   suporteCampo: {
     tier: 1,
     cacheSegundos: 600,
     fn: obterSuporteCampo,
-    recorte: (f: Filtros) => ({ de: f.de, ate: f.ate, cidade: f.cidade, bairro: f.bairro }),
+    recorte: (f: Filtros) => ({
+      de: f.de,
+      ate: f.ate,
+      granularidade: f.granularidade,
+      cidade: f.cidade,
+      bairro: f.bairro,
+    }),
   },
   opcoes: { tier: 1, cacheSegundos: 1800, fn: obterOpcoesFiltro },
   // eixo e granularidade não mudam a consulta (é sempre pelo dia agendado, e a
@@ -85,6 +91,14 @@ export const INDICADORES = {
     tier: 1,
     cacheSegundos: 30,
     fn: obterProdutividade,
+    recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, ...resto }: Filtros) => resto,
+  },
+  // a lista de visitas da Produtividade (09/12/2026): sai dos mesmos meses
+  // guardados, mesmo recorte; o clique no gráfico filtra na tela
+  visitasProdutividade: {
+    tier: 1,
+    cacheSegundos: 30,
+    fn: obterVisitasProdutividade,
     recorte: ({ eixo: _e, granularidade: _g, dim: _d, limite: _l, celula: _c, ...resto }: Filtros) => resto,
   },
   recorrencia: { tier: 1, cacheSegundos: 600, fn: obterRecorrencia },

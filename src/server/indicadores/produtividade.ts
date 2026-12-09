@@ -122,6 +122,119 @@ type LinhaMatriz = {
   com_dupla: number
   /** só no nível 'visita': visitas com qualquer registro na perna RAUX */
   com_registro: number
+  /** só no nível 'visita', direto do SQL (some no agrupamento) */
+  protocolo?: string | null
+  hora?: string | null
+  titular?: string | null
+  auxiliar?: string | null
+  tipo?: string | null
+  status?: string | null
+}
+
+export type ResultadoVisita = 'Produtivo' | 'Improdutivo' | 'Sem ação'
+
+/**
+ * UMA VISITA, como a lista da tela mostra (pedido da Manutenção em
+ * 09/12/2026: "clicar em 'Cliente reagenda = 31' e ver os 31 protocolos").
+ *
+ * O grão é a VISITA, não o protocolo — o mesmo de todos os contadores da
+ * página. Um protocolo que perdeu duas visitas aparece em duas linhas, cada
+ * uma com o seu código e o seu técnico; por isso a lista filtrada tem sempre
+ * o número de linhas que o gráfico mostra.
+ */
+export type Visita = {
+  protocolo: string
+  dia: string
+  /** improdutiva: hora do relato · produtivo: hora do fechamento · sem ação: hora marcada */
+  hora: string | null
+  resultado: ResultadoVisita
+  /** código MAN.xxx / INST.xxx — só nas improdutivas */
+  motivo: string | null
+  /** quem foi naquele dia (o executor; o titular só quando o dia não tem slot) */
+  tecnico: string | null
+  auxiliar: string | null
+  base: string | null
+  catalogo: string | null
+  tipo: string | null
+  status: string | null
+}
+
+/**
+ * O que fica guardado por mês. `visitas` é null quando o mês veio do Redis:
+ * lá só vão os agregados (a lista passa dos 512 KB por chave), e quem precisa
+ * da lista recalcula o mês — ver `obterVisitasProdutividade`.
+ */
+type ValorMes = { linhas: LinhaMatriz[]; visitas: Visita[] | null }
+
+/**
+ * Separa a saída do SQL em (1) as linhas AGRUPADAS que os totais sempre
+ * usaram e (2) a lista de visitas.
+ *
+ * O agrupamento reproduz o `GROUP BY dia, base, catalogo, instalado,
+ * improdutiva, motivo, conta_sem_acao` que o SQL fazia até 09/12/2026 —
+ * somando `protocolos`, `com_dupla` e `com_registro` —, então nenhum número
+ * da tela muda. As linhas de crédito (técnico) passam intactas.
+ *
+ * Fica fora da lista a linha do dia que NÃO aciona contador nenhum: dia sem
+ * fechamento e com improdutiva. Ela existe só para decidir "sem ação"; as
+ * visitas daquele dia são as linhas de improdutiva, cada uma com o seu motivo.
+ */
+export function separarVisitas(rows: LinhaMatriz[]): { linhas: LinhaMatriz[]; visitas: Visita[] } {
+  const linhas: LinhaMatriz[] = []
+  const grupos = new Map<string, LinhaMatriz>()
+  const visitas: Visita[] = []
+  for (const r of rows) {
+    if (r.nivel !== 'visita') {
+      linhas.push(r)
+      continue
+    }
+    const k = [r.dia, r.base, r.catalogo, r.instalado, r.improdutiva, r.motivo, r.conta_sem_acao].join('|')
+    const g = grupos.get(k)
+    if (g) {
+      g.protocolos += r.protocolos
+      g.com_dupla += r.com_dupla
+      g.com_registro += r.com_registro
+    } else {
+      grupos.set(k, {
+        nivel: 'visita',
+        dia: r.dia,
+        tecnico: null,
+        papel: null,
+        base: r.base,
+        catalogo: r.catalogo,
+        instalado: r.instalado,
+        improdutiva: r.improdutiva,
+        motivo: r.motivo,
+        conta_sem_acao: r.conta_sem_acao,
+        protocolos: r.protocolos,
+        com_dupla: r.com_dupla,
+        com_registro: r.com_registro,
+      })
+    }
+    const resultado: ResultadoVisita | null = r.instalado
+      ? 'Produtivo'
+      : r.improdutiva
+        ? 'Improdutivo'
+        : r.conta_sem_acao
+          ? 'Sem ação'
+          : null
+    if (!resultado) continue
+    visitas.push({
+      protocolo: String(r.protocolo ?? ''),
+      dia: r.dia,
+      hora: r.hora ?? null,
+      resultado,
+      motivo: r.improdutiva ? r.motivo : null,
+      tecnico: r.titular ?? null,
+      auxiliar: r.auxiliar ?? null,
+      base: r.base,
+      catalogo: r.catalogo,
+      tipo: r.tipo ?? null,
+      status: r.status ?? null,
+    })
+  }
+  linhas.push(...grupos.values())
+  return { linhas, visitas }
 }
 
 export type MedidasProdutividade = {
@@ -266,7 +379,7 @@ function acumular(
 }
 
 /**
- * A MATRIZ DE UM RECORTE — uma consulta ao ERP. Quem chama é `linhasDoMes`,
+ * A MATRIZ DE UM RECORTE — uma consulta ao ERP. Quem chama é `valorDoMes`,
  * sempre com no máximo um mês: ver "POR QUE MÊS A MÊS" em `obterProdutividade`.
  */
 async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
@@ -360,7 +473,12 @@ async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
              -- e slot reservado de fato. Sem ele voltariamos a ver o
              -- roteirizador com 35 atendimentos/dia.
              (array_agg(v.resource_name ORDER BY v.routing_status DESC)
-                FILTER (WHERE v.routing_status >= 4))[1] AS executor
+                FILTER (WHERE v.routing_status >= 4))[1] AS executor,
+             -- só para a LISTA de visitas (pedido de 09/12/2026): o tipo e o
+             -- horário marcado; nenhum dos dois entra em contagem
+             max(v.incident_type_title) AS tipo,
+             coalesce(min(v.begin_date_slot) FILTER (WHERE v.routing_status >= 4),
+                      min(v.begin_date_slot)) AS hora_slot
         FROM erp.v_service_desk_slots_productivity_informative v
        WHERE v.begin_date_slot >= ${de}::date
          AND v.begin_date_slot < (${ate}::date + interval '1 day')
@@ -508,6 +626,11 @@ async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
              s.dia,
              s.base,
              cs.title AS catalogo,
+             s.protocolo,
+             s.tipo,
+             st.title AS status,
+             s.hora_slot,
+             a.conclusion_date,
              -- o executor da visita; o titular so entra quando o dia nao tem
              -- slot reservado (17 visitas em 3.948 no mes conferido)
              coalesce(s.executor, resp.name) AS titular,
@@ -550,7 +673,8 @@ async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
       -- sua propria linha aqui, com o proprio motivo -- e' o que faz 3
       -- relatos no mesmo dia virarem 3 visitas, nao 1.
       SELECT mb.dia, mb.base, mb.catalogo, mb.titular, mb.auxiliar, mb.tem_registro,
-             i.motivo
+             i.motivo, mb.protocolo, mb.tipo, mb.status,
+             i.beginning_date AS hora
         FROM improd i
         JOIN matriz_base mb ON mb.assignment_id = i.assignment_id AND mb.dia = i.dia
     ),
@@ -563,36 +687,48 @@ async function consultarMatriz(f: Filtros): Promise<LinhaMatriz[]> {
       -- improdutiva=true, nenhuma pisando na outra.
       SELECT dia, base, catalogo, titular, auxiliar, tem_registro,
              instalado, false AS improdutiva, NULL::text AS motivo,
-             (NOT instalado AND NOT teve_improd) AS conta_sem_acao
+             (NOT instalado AND NOT teve_improd) AS conta_sem_acao,
+             protocolo, tipo, status,
+             -- a hora que a lista mostra: o fechamento, se produziu; senão a
+             -- hora marcada na agenda
+             CASE WHEN instalado THEN conclusion_date ELSE hora_slot END AS hora
         FROM matriz_base
       UNION ALL
       SELECT dia, base, catalogo, titular, auxiliar, tem_registro,
              false AS instalado, true AS improdutiva, motivo,
-             false AS conta_sem_acao
+             false AS conta_sem_acao,
+             protocolo, tipo, status, hora
         FROM eventos_improd
     )
-    -- VISAO DA EMPRESA: uma linha por visita. Somavel.
+    -- VISAO DA EMPRESA: uma linha POR VISITA, sem agrupar (09/12/2026). O
+    -- agrupamento passou para o JS (agruparVisitas), que soma exatamente o
+    -- que o GROUP BY somava; a linha individual é a lista de visitas que a
+    -- tela abre ao clicar num gráfico. Mesma consulta = mesmos números.
     SELECT 'visita' AS nivel, dia, NULL::varchar AS tecnico,
            NULL::varchar AS papel, base, catalogo, instalado, improdutiva, motivo,
            conta_sem_acao,
-           count(*)::int AS protocolos,
-           count(*) FILTER (WHERE auxiliar IS NOT NULL)::int AS com_dupla,
-           count(*) FILTER (WHERE tem_registro)::int AS com_registro
+           1 AS protocolos,
+           (auxiliar IS NOT NULL)::int AS com_dupla,
+           tem_registro::int AS com_registro,
+           protocolo::text AS protocolo,
+           to_char(hora, 'HH24:MI') AS hora,
+           titular, auxiliar, tipo, status
       FROM matriz
-     GROUP BY 1, dia, base, catalogo, instalado, improdutiva, motivo, conta_sem_acao
     UNION ALL
     -- VISAO DO TECNICO: uma linha por (visita x pessoa creditada). O titular e o
     -- auxiliar recebem crédito INTEGRAL, cada um conta 1 -- inclusive nas
     -- visitas improdutivas, que agora podem ser mais de uma por dia.
     SELECT 'credito' AS nivel, dia, titular AS tecnico,
            'Principal'::varchar AS papel, base, catalogo, instalado, improdutiva,
-           motivo, conta_sem_acao, count(*)::int AS protocolos, 0 AS com_dupla, 0 AS com_registro
+           motivo, conta_sem_acao, count(*)::int AS protocolos, 0 AS com_dupla, 0 AS com_registro,
+           NULL::text, NULL::text, NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar
       FROM matriz WHERE titular IS NOT NULL
      GROUP BY 1, dia, titular, base, catalogo, instalado, improdutiva, motivo, conta_sem_acao
     UNION ALL
     SELECT 'credito' AS nivel, dia, auxiliar AS tecnico,
            'Auxiliar'::varchar AS papel, base, catalogo, instalado, improdutiva,
-           motivo, conta_sem_acao, count(*)::int AS protocolos, 0 AS com_dupla, 0 AS com_registro
+           motivo, conta_sem_acao, count(*)::int AS protocolos, 0 AS com_dupla, 0 AS com_registro,
+           NULL::text, NULL::text, NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar
       FROM matriz WHERE auxiliar IS NOT NULL
      GROUP BY 1, dia, auxiliar, base, catalogo, instalado, improdutiva, motivo, conta_sem_acao`
 
@@ -635,7 +771,8 @@ const falhouEm = new Map<string, number>()
 
 /** só os filtros que `consultarMatriz` lê entram na chave */
 function chaveLinhas(f: Filtros, fatia: Fatia) {
-  return chaveDe('produtividade-linhas', {
+  // v2 (09/12/2026): o valor do mês passou de LinhaMatriz[] para ValorMes
+  return chaveDe('produtividade-linhas-v2', {
     de: fatia.de,
     ate: fatia.ate,
     base: f.base,
@@ -648,16 +785,70 @@ function chaveLinhas(f: Filtros, fatia: Fatia) {
   })
 }
 
-async function linhasDoMes(f: Filtros, fatia: Fatia, chave: string): Promise<LinhaMatriz[]> {
+/**
+ * `comLista`: quem vai mostrar a lista de visitas precisa dela; se o mês veio
+ * do Redis (só agregados), ele é recalculado no ERP — UMA vez, pelo
+ * single-flight do memoizar, e daí em diante fica em memória com a lista.
+ */
+async function valorDoMes(f: Filtros, fatia: Fatia, chave: string, comLista = false): Promise<ValorMes> {
   const ttl = fatia.fechado ? TTL_MES_FECHADO : TTL_MES_ABERTO
-  const r = await memoizar(chave, ttl, async () => {
-    const doRedis = await lerCompartilhado<LinhaMatriz[]>(chave)
-    if (doRedis) return doRedis
-    const linhas = await consultarMatriz({ ...f, de: fatia.de, ate: fatia.ate })
-    void gravarCompartilhado(chave, linhas, ttl)
-    return linhas
-  })
+  const consultar = async (usarRedis: boolean): Promise<ValorMes> => {
+    if (usarRedis) {
+      const doRedis = await lerCompartilhado<ValorMes>(chave)
+      if (doRedis) return { linhas: doRedis.linhas, visitas: null }
+    }
+    const valor = separarVisitas(await consultarMatriz({ ...f, de: fatia.de, ate: fatia.ate }))
+    // só os agregados vão para o Redis: a lista de um mês passa de 512 KB
+    void gravarCompartilhado(chave, { linhas: valor.linhas, visitas: null }, ttl)
+    return valor
+  }
+  const r = await memoizar(chave, ttl, () => consultar(true))
+  if (comLista && r.valor.visitas === null) {
+    return (await memoizar(chave, ttl, () => consultar(false), true)).valor
+  }
   return r.valor
+}
+
+/**
+ * Os meses do recorte. Com mais de um mês frio, NÃO espera: enfileira o
+ * cálculo e devolve `valores: null` com os meses pendentes (ver "POR QUE MÊS A
+ * MÊS" abaixo).
+ */
+async function valoresDoRecorte(
+  f: Filtros,
+  comLista: boolean
+): Promise<{ valores: ValorMes[] | null; pendentes: string[]; falharam: string[] }> {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const d = new Date()
+  const hoje = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const fatias = fatiarPorMes(f.de, f.ate, hoje).map((fatia) => ({ fatia, chave: chaveLinhas(f, fatia) }))
+  const faltando = fatias.filter((x) => {
+    const v = espiar<ValorMes>(x.chave)
+    return v === undefined || (comLista && v.visitas === null)
+  })
+
+  if (faltando.length <= 1) {
+    const valores = await Promise.all(fatias.map((x) => valorDoMes(f, x.fatia, x.chave, comLista)))
+    return { valores, pendentes: [], falharam: [] }
+  }
+
+  const agora = Date.now()
+  const emEspera = faltando.filter((x) => agora - (falhouEm.get(x.chave) ?? 0) < ESPERA_APOS_FALHA_MS)
+  for (const x of faltando) {
+    if (emCalculo(x.chave) || emEspera.includes(x)) continue
+    fila = fila
+      .then(() => valorDoMes(f, x.fatia, x.chave, comLista))
+      .then(() => falhouEm.delete(x.chave))
+      .catch((e) => {
+        falhouEm.set(x.chave, Date.now())
+        console.error(`[produtividade] ${x.fatia.mes}:`, e instanceof Error ? e.message : e)
+      })
+  }
+  return {
+    valores: null,
+    pendentes: faltando.map((x) => x.fatia.mes),
+    falharam: emEspera.map((x) => x.fatia.mes),
+  }
 }
 
 /**
@@ -678,35 +869,29 @@ async function linhasDoMes(f: Filtros, fatia: Fatia, chave: string): Promise<Lin
  */
 export async function obterProdutividade(f: Filtros): Promise<ResultadoProdutividade> {
   const t0 = Date.now()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const d = new Date()
-  const hoje = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-  const fatias = fatiarPorMes(f.de, f.ate, hoje).map((fatia) => ({ fatia, chave: chaveLinhas(f, fatia) }))
-  const faltando = fatias.filter((x) => espiar(x.chave) === undefined)
+  const { valores, pendentes, falharam } = await valoresDoRecorte(f, false)
+  return montarResultado(valores?.flatMap((v) => v.linhas) ?? [], Date.now() - t0, pendentes, falharam)
+}
 
-  if (faltando.length <= 1) {
-    const partes = await Promise.all(fatias.map((x) => linhasDoMes(f, x.fatia, x.chave)))
-    return montarResultado(partes.flat(), Date.now() - t0, [], [])
-  }
-
-  const agora = Date.now()
-  const emEspera = faltando.filter((x) => agora - (falhouEm.get(x.chave) ?? 0) < ESPERA_APOS_FALHA_MS)
-  for (const x of faltando) {
-    if (emCalculo(x.chave) || emEspera.includes(x)) continue
-    fila = fila
-      .then(() => linhasDoMes(f, x.fatia, x.chave))
-      .then(() => falhouEm.delete(x.chave))
-      .catch((e) => {
-        falhouEm.set(x.chave, Date.now())
-        console.error(`[produtividade] ${x.fatia.mes}:`, e instanceof Error ? e.message : e)
-      })
-  }
-  return montarResultado(
-    [],
-    Date.now() - t0,
-    faltando.map((x) => x.fatia.mes),
-    emEspera.map((x) => x.fatia.mes)
-  )
+/**
+ * A lista de visitas do recorte — o "quais são" de cada barra da página.
+ *
+ * Sai dos MESMOS meses guardados que `obterProdutividade` usa, então a lista
+ * filtrada por motivo, técnico, base, catálogo ou dia tem exatamente o número
+ * de linhas que o gráfico mostra. O recorte fino (o clique) é feito na tela,
+ * sobre esta lista: trocar de barra não volta ao servidor.
+ */
+export async function obterVisitasProdutividade(f: Filtros): Promise<{
+  data: Visita[]
+  meta: { pendentes: string[]; falharam: string[] }
+  ms: number
+}> {
+  const t0 = Date.now()
+  const { valores, pendentes, falharam } = await valoresDoRecorte(f, true)
+  const data = (valores ?? [])
+    .flatMap((v) => v.visitas ?? [])
+    .sort((a, b) => (b.dia + (b.hora ?? '')).localeCompare(a.dia + (a.hora ?? '')))
+  return { data, meta: { pendentes, falharam }, ms: Date.now() - t0 }
 }
 
 function montarResultado(
@@ -833,15 +1018,15 @@ function montarResultado(
         improdutivoPorGrupo: Object.fromEntries(porGrupo),
       }
     })
-    .sort((a, b) => b.produtivo - a.produtivo)
+    .sort((a, b) => b.produtivo - a.produtivo || a.tecnico.localeCompare(b.tecnico))
 
   const porBase = [...porBaseMap.entries()]
     .map(([base, m]) => ({ base, ...fechar(m) }))
-    .sort((a, b) => b.produtivo - a.produtivo)
+    .sort((a, b) => b.produtivo - a.produtivo || a.base.localeCompare(b.base))
 
   const porCatalogo = [...porCatMap.entries()]
     .map(([catalogo, m]) => ({ catalogo, ...fechar(m) }))
-    .sort((a, b) => b.produtivo - a.produtivo)
+    .sort((a, b) => b.produtivo - a.produtivo || a.catalogo.localeCompare(b.catalogo))
 
   const totalImprodComCodigo = [...motivoMap.values()].reduce((s, x) => s + x, 0)
   const denomMotivo = totalImprodComCodigo
@@ -856,7 +1041,9 @@ function montarResultado(
         share: denomMotivo > 0 ? visitas / denomMotivo : 0,
       }
     })
-    .sort((a, b) => b.visitas - a.visitas)
+    // empate desempata pelo código: a ordem não pode depender da ordem das
+    // linhas que o banco devolveu
+    .sort((a, b) => b.visitas - a.visitas || a.codigo.localeCompare(b.codigo))
 
 
   // MAN.* e INST.* tem motivos homonimos (MAN.004 e INST.005 sao ambos "chuva

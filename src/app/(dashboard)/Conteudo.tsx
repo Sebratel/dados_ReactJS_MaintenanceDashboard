@@ -21,7 +21,7 @@ import { Kpis } from '@/components/kpi/Kpis'
 import { SerieMttr } from '@/components/charts/SerieMttr'
 import { VolumeComCoeficiente } from '@/components/charts/VolumeComCoeficiente'
 import { ProdutividadePeriodo } from '@/components/charts/ProdutividadePeriodo'
-import { SuporteCampoMes } from '@/components/charts/SuporteCampoMes'
+import { SuporteCampoMes, rotuloEntrada } from '@/components/charts/SuporteCampoMes'
 import {
   fmtDec,
   fmtFracaoPct,
@@ -419,16 +419,16 @@ export function VisaoExecutivaConteudo() {
         // notebook (26/11/2026). O gráfico, aqui, leva altura própria.
         classe="v-auto"
         abrirEmTabela
-        descricao="Reparos de cliente (incidente/problema, incidente/recorrente e retorno prioritário) por mês de abertura e catálogo: Suporte Tecnico resolveu sem ir a campo; Oper. Reparo/Tecnologia foram a campo. Cancelados fora."
+        descricao="Reparos de cliente (incidente/problema, incidente/recorrente e retorno prioritário) por data de abertura (dia, semana ou mês, conforme a barra) e catálogo: Suporte Tecnico resolveu sem ir a campo; Oper. Reparo/Tecnologia foram a campo. Cancelados fora."
         carregando={suporte.isLoading}
         erro={suporte.error ? String(suporte.error.message) : null}
-        nota="Sempre por mês. Da barra de filtros valem só período, cidade e bairro — catálogo, tipo e equipe definem as próprias colunas deste painel."
+        nota="Segue a granularidade da barra (dia, semana ou mês); em mês, quando o filtro pega só parte dele, a coluna diz qual pedaço (ex.: 01–09/12). Da barra de filtros valem só período, cidade e bairro — catálogo, tipo e equipe definem as próprias colunas deste painel."
         tabela={{
           colunas: [
             { chave: 'catalogo', rotulo: 'Catálogo' },
             ...(suporte.data?.data.meses ?? []).map((m) => ({
               chave: m.mes,
-              rotulo: fmtMesCurto(`${m.mes}-01`),
+              rotulo: rotuloEntrada(m.mes, filtros.granularidade, filtros.de, filtros.ate),
               alinhar: 'dir' as const,
             })),
             { chave: 'total', rotulo: 'Total', alinhar: 'dir' },
@@ -437,7 +437,13 @@ export function VisaoExecutivaConteudo() {
         }}
       >
         {suporte.data && suporte.data.data.meses.length > 0 && (
-          <SuporteCampoMes dados={suporte.data.data.meses} altura={300} />
+          <SuporteCampoMes
+            dados={suporte.data.data.meses}
+            altura={300}
+            de={filtros.de}
+            ate={filtros.ate}
+            granularidade={filtros.granularidade}
+          />
         )}
       </Painel>
     </div>
