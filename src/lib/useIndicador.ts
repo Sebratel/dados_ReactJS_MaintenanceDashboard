@@ -13,7 +13,7 @@ import type { ResultadoEntrantesBase } from '@/server/indicadores/historico'
 import type { ResultadoSerieProdutividade } from '@/server/indicadores/serieProdutividade'
 import type { PontoCoeficiente } from '@/server/indicadores/coeficiente'
 import type { OpcoesFiltro } from '@/server/indicadores/opcoes'
-import type { ResultadoProdutividade } from '@/server/indicadores/produtividade'
+import type { ResultadoProdutividade, Visita } from '@/server/indicadores/produtividade'
 import type { ResultadoRecorrencia } from '@/server/indicadores/recorrencia'
 import type { ResultadoPreventivos } from '@/server/indicadores/preventivos'
 import type { ResultadoOfensores } from '@/server/indicadores/ofensores'
@@ -41,10 +41,16 @@ export function marcarAtualizacaoForcada(): void {
 
 async function buscar<T, M = Record<string, unknown>>(
   slug: string,
-  filtros: Partial<Filtros>
+  filtros: Partial<Filtros>,
+  /**
+   * Versão do FORMATO da resposta, só para o endereço mudar quando o formato
+   * muda: o navegador guarda a resposta pelo endereço (cache-control), e sem
+   * isto a tela nova recebe a resposta velha por até 10 min. O servidor ignora.
+   */
+  versao?: number
 ): Promise<Envelope<T, M>> {
   const forcar = Date.now() < forcarAte
-  const qs = `${filtrosParaQuery(filtros)}${forcar ? '&atualizar=1' : ''}`
+  const qs = `${filtrosParaQuery(filtros)}${versao ? `&v=${versao}` : ''}${forcar ? '&atualizar=1' : ''}`
   // `buscarJson` e não `fetch`: é ele que distingue sessão expirada de erro de
   // dados. Um `fetch` cru aqui tomaria 401 e a tela mostraria "falha ao
   // carregar" para sempre, sem nunca mandar ninguém para o login.
@@ -156,8 +162,15 @@ export function useSerieProdutividade(f: Filtros) {
 
 export function useSuporteCampo(f: Filtros) {
   return useQuery({
-    queryKey: chave('suporteCampo', { de: f.de, ate: f.ate, cidade: f.cidade, bairro: f.bairro }),
-    queryFn: () => buscar<ResultadoSuporteCampo['data']>('suporteCampo', f),
+    queryKey: chave('suporteCampo', {
+      de: f.de,
+      ate: f.ate,
+      granularidade: f.granularidade,
+      cidade: f.cidade,
+      bairro: f.bairro,
+    }),
+    // v2 (09/12/2026): a resposta passou a seguir a granularidade da barra
+    queryFn: () => buscar<ResultadoSuporteCampo['data']>('suporteCampo', f, 2),
     refetchInterval: 600_000,
     staleTime: 120_000,
   })
@@ -233,6 +246,20 @@ export function useProdutividade(f: Filtros) {
         }
       >('produtividade', f),
     // mês frio sendo calculado no servidor: volta a perguntar até completar
+    refetchInterval: (r) => ((r.state.data?.meta.pendentes?.length ?? 0) > 0 ? 15_000 : 1_800_000),
+    staleTime: 300_000,
+  })
+}
+
+/**
+ * A lista de visitas da Produtividade (09/12/2026). Mesmo recorte e mesmos
+ * meses guardados da `useProdutividade`; o clique no gráfico filtra na tela.
+ */
+export function useVisitasProdutividade(f: Filtros) {
+  return useQuery({
+    queryKey: chave('visitasProdutividade', f),
+    queryFn: () =>
+      buscar<Visita[], { pendentes: string[]; falharam: string[] }>('visitasProdutividade', f),
     refetchInterval: (r) => ((r.state.data?.meta.pendentes?.length ?? 0) > 0 ? 15_000 : 1_800_000),
     staleTime: 300_000,
   })

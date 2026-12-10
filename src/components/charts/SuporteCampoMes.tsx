@@ -11,7 +11,7 @@ import {
   baseTooltip,
   rotuloValor,
 } from '@/lib/tema'
-import { fmtFracaoPct, fmtInt, fmtMesCurto } from '@/lib/formato'
+import { fmtFracaoPct, fmtInt, fmtMesRecortado, fmtPeriodo } from '@/lib/formato'
 import type { MesEntrada } from '@/server/indicadores/suporteCampo'
 
 /**
@@ -25,8 +25,41 @@ import type { MesEntrada } from '@/server/indicadores/suporteCampo'
  * "Outros catálogos" só aparece se existir no recorte — senão seria uma
  * legenda para uma série vazia.
  */
-export function SuporteCampoMes({ dados, altura }: { dados: MesEntrada[]; altura?: number }) {
+/**
+ * Rótulo do período do painel — exportado para a tabela usar o mesmo.
+ *
+ * ⚠️ DECIDE PELO FORMATO DA CHAVE, NÃO PELA GRANULARIDADE DA BARRA. A resposta
+ * pode ser de outra granularidade: o navegador guarda a resposta por até
+ * 10 min, e no dia em que o painel passou a seguir a barra (09/12/2026) a tela
+ * nova recebeu a resposta mensal antiga e escreveu "undefined/12". 'YYYY-MM' é
+ * mês; 'YYYY-MM-DD' é início de dia ou semana.
+ */
+export function rotuloEntrada(
+  chave: string,
+  granularidade: 'dia' | 'semana' | 'mes',
+  de: string,
+  ate: string
+): string {
+  if (chave.length === 7) return fmtMesRecortado(chave, de, ate)
+  return fmtPeriodo(chave, granularidade === 'mes' ? 'dia' : granularidade)
+}
+
+export function SuporteCampoMes({
+  dados,
+  altura,
+  de,
+  ate,
+  granularidade = 'mes',
+}: {
+  dados: MesEntrada[]
+  altura?: number
+  granularidade?: 'dia' | 'semana' | 'mes'
+  /** o período do filtro: mês cortado por ele vira "09/12" ou "01–09/12", não "dez/26" */
+  de: string
+  ate: string
+}) {
   const option = useMemo(() => {
+    const rotulo = (mes: string) => rotuloEntrada(mes, granularidade, de, ate)
     const tk = lerTokens()
     const n = dados.length
     const temOutros = dados.some((d) => d.outros > 0)
@@ -52,7 +85,7 @@ export function SuporteCampoMes({ dados, altura }: { dados: MesEntrada[]; altura
         formatter: (ps: { dataIndex: number }[]) => {
           const d = dados[ps[0]?.dataIndex ?? 0]
           if (!d) return ''
-          return `<b>${fmtMesCurto(`${d.mes}-01`)}</b><br/>
+          return `<b>${rotulo(d.mes)}</b><br/>
             Entraram <b>${fmtInt(d.total)}</b><br/>
             Tratados no Suporte <b>${fmtInt(d.suporte)}</b><br/>
             Foram a campo <b>${fmtInt(d.campo)}</b> (${fmtFracaoPct(d.pctCampo, 1)})
@@ -69,7 +102,7 @@ export function SuporteCampoMes({ dados, altura }: { dados: MesEntrada[]; altura
         icon: 'roundRect',
         textStyle: { color: tk.textSecondary, fontSize: 11 },
       },
-      xAxis: baseEixoCategoria(tk, { data: dados.map((d) => fmtMesCurto(`${d.mes}-01`)) }),
+      xAxis: baseEixoCategoria(tk, { data: dados.map((d) => rotulo(d.mes)) }),
       yAxis: [
         baseEixoValor(tk, { splitLine: { show: false } }),
         baseEixoValor(tk, {
@@ -100,7 +133,7 @@ export function SuporteCampoMes({ dados, altura }: { dados: MesEntrada[]; altura
         },
       ],
     }
-  }, [dados])
+  }, [dados, de, ate, granularidade])
 
   return (
     <Chart

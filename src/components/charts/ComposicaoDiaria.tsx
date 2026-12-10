@@ -32,11 +32,20 @@ export function ComposicaoDiaria({
   dados,
   altura,
   granularidade = 'dia',
+  aoClicar,
+  selecionado = null,
 }: {
   dados: PontoProdutividadeDia[]
   altura?: number
   /** com semana/mês os pontos já vêm somados e `dia` é o início do período */
   granularidade?: 'dia' | 'semana' | 'mes'
+  /**
+   * Clique: no pedaço colorido vem o desfecho; na coluna (fundo, nome do
+   * período no eixo) vem null — o período inteiro.
+   */
+  aoClicar?: (dia: string, resultado: 'Produtivo' | 'Improdutivo' | 'Sem ação' | null) => void
+  /** período em foco (`dia` do ponto) — os demais esmaecem */
+  selecionado?: string | null
 }) {
 
   const option = useMemo(() => {
@@ -51,7 +60,10 @@ export function ComposicaoDiaria({
       name: nome,
       type: 'bar' as const,
       stack: 'visitas',
-      data: dados.map(pega),
+      data: dados.map((d) => ({
+        value: pega(d),
+        itemStyle: { opacity: selecionado && d.dia !== selecionado ? 0.25 : 1 },
+      })),
       itemStyle: {
         color: cor,
         // só o segmento do topo recebe a ponta arredondada; arredondar os do
@@ -113,6 +125,7 @@ export function ComposicaoDiaria({
       xAxis: baseEixoCategoria(tk, {
         data: dados.map((d) => fmtPeriodo(d.dia, granularidade)),
         axisLabel: { color: tk.textMuted, fontSize: 11, hideOverlap: true },
+        triggerEvent: Boolean(aoClicar),
       }),
       yAxis: baseEixoValor(tk),
       series: [
@@ -124,13 +137,37 @@ export function ComposicaoDiaria({
         serie('Sem ação', tk.statusWarning, (d) => d.semAcao, true),
       ],
     }
-  }, [dados, granularidade])
+  }, [dados, granularidade, selecionado, aoClicar])
 
   return (
     <Chart
       option={option}
       altura={altura}
       aria-label="Desfecho das visitas por dia: produtivo, improdutivo e sem ação"
+      aoClicar={
+        aoClicar
+          ? (i, s) => {
+              const d = dados[i]
+              if (d) aoClicar(d.dia, s === 0 ? 'Produtivo' : s === 1 ? 'Improdutivo' : 'Sem ação')
+            }
+          : undefined
+      }
+      aoClicarColuna={
+        aoClicar
+          ? (i) => {
+              const d = dados[i]
+              if (d) aoClicar(d.dia, null)
+            }
+          : undefined
+      }
+      aoClicarEixo={
+        aoClicar
+          ? (texto) => {
+              const d = dados.find((x) => fmtPeriodo(x.dia, granularidade) === texto)
+              if (d) aoClicar(d.dia, null)
+            }
+          : undefined
+      }
     />
   )
 }

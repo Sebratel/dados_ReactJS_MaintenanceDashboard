@@ -30,11 +30,17 @@ export function SerieAssertividade({
   dados,
   altura,
   granularidade = 'dia',
+  aoClicar,
+  selecionado = null,
 }: {
   dados: PontoProdutividadeDia[]
   altura?: number
   /** com semana/mês os pontos já vêm somados e `dia` é o início do período */
   granularidade?: 'dia' | 'semana' | 'mes'
+  /** clique no ponto, na coluna ou no nome do período: o início do período */
+  aoClicar?: (dia: string) => void
+  /** período em foco — marcado com uma faixa, os pontos seguem visíveis */
+  selecionado?: string | null
 }) {
 
   const option = useMemo(() => {
@@ -69,6 +75,7 @@ export function SerieAssertividade({
       xAxis: baseEixoCategoria(tk, {
         data: dados.map((d) => fmtPeriodo(d.dia, granularidade)),
         axisLabel: { color: tk.textMuted, fontSize: 11, hideOverlap: true },
+        triggerEvent: Boolean(aoClicar),
       }),
       yAxis: baseEixoValor(tk, {
         min: piso,
@@ -118,16 +125,48 @@ export function SerieAssertividade({
                 data: [{ yAxis: media }],
               }
             : undefined,
+          // o período selecionado no outro gráfico aparece aqui também
+          markArea: selecionado
+            ? {
+                silent: true,
+                itemStyle: { color: `${tk.textMuted}1f` },
+                data: [[{ xAxis: fmtPeriodo(selecionado, granularidade) }, { xAxis: fmtPeriodo(selecionado, granularidade) }]],
+              }
+            : undefined,
         },
       ],
     }
-  }, [dados, granularidade])
+  }, [dados, granularidade, selecionado, aoClicar])
 
   return (
     <Chart
       option={option}
       altura={altura}
       aria-label="Assertividade de campo por dia, com a média do período"
+      aoClicar={
+        aoClicar
+          ? (i) => {
+              const d = dados[i]
+              if (d) aoClicar(d.dia)
+            }
+          : undefined
+      }
+      aoClicarColuna={
+        aoClicar
+          ? (i) => {
+              const d = dados[i]
+              if (d) aoClicar(d.dia)
+            }
+          : undefined
+      }
+      aoClicarEixo={
+        aoClicar
+          ? (texto) => {
+              const d = dados.find((x) => fmtPeriodo(x.dia, granularidade) === texto)
+              if (d) aoClicar(d.dia)
+            }
+          : undefined
+      }
     />
   )
 }

@@ -71,6 +71,19 @@ export type ChartProps = {
    * `seriesIndex` separa as séries quando há mais de uma clicável.
    */
   aoClicar?: (dataIndex: number, seriesIndex?: number) => void
+  /**
+   * Clique no RÓTULO de um eixo de categoria (o nome do técnico, por exemplo).
+   * Só dispara se a opção do eixo tiver `triggerEvent: true`. Recebe o texto
+   * exibido; quem chama traduz de volta para o seu dado.
+   */
+  aoClicarEixo?: (valor: string) => void
+  /**
+   * Clique em QUALQUER ponto da coluna de uma categoria do eixo X, não só na
+   * marca — para barra fina e ponto de linha, que são alvos pequenos demais
+   * (pedido de 09/12/2026). Recebe o índice da categoria. O clique que cai
+   * numa marca continua indo para `aoClicar`.
+   */
+  aoClicarColuna?: (indice: number) => void
 }
 
 export function Chart({
@@ -79,6 +92,8 @@ export function Chart({
   alturaMinima = 160,
   className,
   aoClicar,
+  aoClicarEixo,
+  aoClicarColuna,
   ...rest
 }: ChartProps) {
   const ref = useRef<HTMLDivElement>(null)
@@ -96,6 +111,10 @@ export function Chart({
    */
   const aoClicarRef = useRef(aoClicar)
   aoClicarRef.current = aoClicar
+  const aoClicarEixoRef = useRef(aoClicarEixo)
+  aoClicarEixoRef.current = aoClicarEixo
+  const aoClicarColunaRef = useRef(aoClicarColuna)
+  aoClicarColunaRef.current = aoClicarColuna
 
   useEffect(() => {
     if (!ref.current) return
@@ -106,8 +125,35 @@ export function Chart({
     ro.observe(ref.current)
 
     chart.on('click', (p) => {
-      const { dataIndex: i, seriesIndex } = p as { dataIndex?: number; seriesIndex?: number }
+      const { dataIndex: i, seriesIndex, componentType, value, event } = p as {
+        dataIndex?: number
+        seriesIndex?: number
+        componentType?: string
+        value?: unknown
+        event?: { target?: { type?: string } }
+      }
+      if (componentType === 'xAxis' || componentType === 'yAxis') {
+        if (typeof value === 'string') aoClicarEixoRef.current?.(value)
+        return
+      }
+      // o RÓTULO de uma série (o total em cima da pilha mora no pedaço do
+      // topo) não é aquele pedaço: com clique por coluna, vale a coluna inteira
+      if (typeof i === 'number' && event?.target?.type === 'text' && aoClicarColunaRef.current) {
+        aoClicarColunaRef.current(i)
+        return
+      }
       if (typeof i === 'number') aoClicarRef.current?.(i, seriesIndex)
+    })
+
+    // o fundo da área de plotagem: o clique sem alvo (fora de barra, ponto ou
+    // rótulo) vira a categoria daquela coluna
+    chart.getZr().on('click', (ev) => {
+      if (!aoClicarColunaRef.current || ev.target) return
+      const px = [ev.offsetX, ev.offsetY]
+      if (!chart.containPixel({ gridIndex: 0 }, px)) return
+      const v = chart.convertFromPixel({ xAxisIndex: 0 }, px)
+      const x = Array.isArray(v) ? v[0] : v
+      if (typeof x === 'number' && Number.isFinite(x)) aoClicarColunaRef.current(Math.round(x))
     })
 
     return () => {
@@ -132,7 +178,7 @@ export function Chart({
           ? { flex: '1 0 auto', height: 0, minHeight: alturaMinima }
           : { height: altura, flex: 'none' }),
         width: '100%',
-        cursor: aoClicar ? 'pointer' : undefined,
+        cursor: aoClicar || aoClicarEixo || aoClicarColuna ? 'pointer' : undefined,
       }}
       {...rest}
     />

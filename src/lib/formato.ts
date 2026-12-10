@@ -76,6 +76,28 @@ export function fmtMesCurto(iso: string): string {
   return `${MESES_CURTOS[i]}/${ano.slice(2)}`
 }
 
+/**
+ * Rótulo de um MÊS recortado pelo filtro (pedido de 09/12/2026): painel que
+ * agrupa sempre por mês escrevia "dez/26" com o filtro em "Hoje", e quem lia
+ * achava que o número era do mês inteiro. Agora o rótulo diz o pedaço real.
+ *
+ *   mês inteiro no filtro → "dez/26"
+ *   um dia só            → "09/12"
+ *   parte do mês         → "01–09/12"
+ */
+export function fmtMesRecortado(mes: string, de: string, ate: string): string {
+  const [a, m] = mes.split('-').map(Number) as [number, number]
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const primeiro = `${a}-${pad(m)}-01`
+  const ultimo = `${a}-${pad(m)}-${pad(new Date(a, m, 0).getDate())}`
+  const ini = de > primeiro ? de : primeiro
+  const fim = ate < ultimo ? ate : ultimo
+  if (ini === primeiro && fim === ultimo) return fmtMesCurto(primeiro)
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+  if (ini === fim) return dm(ini)
+  return `${ini.slice(8, 10)}–${dm(fim)}`
+}
+
 /** "2026-08-05" → "05/08" (eixo) */
 export function fmtDiaCurto(iso: string): string {
   const [, m, d] = iso.split('-')

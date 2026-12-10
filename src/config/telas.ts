@@ -156,6 +156,7 @@ export const TELAS_POR_INDICADOR: Record<string, readonly IdTela[]> = {
   entrantesBase: ['executivo'],
   serieProdutividade: ['executivo'],
   produtividade: ['produtividade'],
+  visitasProdutividade: ['produtividade'],
   recorrencia: ['recorrencia'],
   preventivos: ['preventivos'],
   ofensores: ['ofensores'],
