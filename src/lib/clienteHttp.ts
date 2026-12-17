@@ -50,7 +50,9 @@ let encerrando = false
  * conferência é devolvido a um formulário sem explicação e conclui que o
  * dashboard quebrou — em vez de ler "sua sessão expirou, entre de novo".
  */
-export async function encerrarSessao(motivo: 'expirada' | 'saiu' | 'derrubada'): Promise<void> {
+export async function encerrarSessao(
+  motivo: 'expirada' | 'saiu' | 'derrubada' | 'hub-only'
+): Promise<void> {
   if (encerrando) return
   encerrando = true
   try {
@@ -87,6 +89,8 @@ function renovarSessao(): Promise<boolean> {
     const r = await gravarSessaoDetalhada(user, true)
     // derrubada na Configurações: renovar não adianta, só um login novo
     if (r.motivo === 'sessao-derrubada') await encerrarSessao('derrubada')
+    // HUB_ONLY ligado com um login Google guardado: só se entra pelo HUBBI
+    if (r.motivo === 'hub-only') await encerrarSessao('hub-only')
     return r.ok
   })()
     .catch(() => false)

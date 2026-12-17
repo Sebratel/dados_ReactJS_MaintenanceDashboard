@@ -31,15 +31,21 @@ export function useUsuario(): Usuario | null {
  */
 export function SessaoFirebase({
   config,
+  usuarioServidor = null,
   children,
 }: {
   config: ConfigFirebase | null
+  /**
+   * Sessão aberta pelo HUBBI: quem está logado vem do servidor e o SDK do
+   * Firebase não é iniciado (o cookie é a sessão do HUBBI, não um ID token).
+   */
+  usuarioServidor?: Usuario | null
   children: React.ReactNode
 }) {
-  const [usuario, setUsuario] = useState<Usuario | null>(null)
+  const [usuario, setUsuario] = useState<Usuario | null>(usuarioServidor)
 
   useEffect(() => {
-    if (!config) return
+    if (!config || usuarioServidor) return
 
     const auth = obterAuth(config)
     return onIdTokenChanged(auth, (user) => {
@@ -60,7 +66,7 @@ export function SessaoFirebase({
         // silencioso por desenho — ver o aviso no cabeçalho deste componente
       })
     })
-  }, [config])
+  }, [config, usuarioServidor])
 
   return <ContextoSessao.Provider value={usuario}>{children}</ContextoSessao.Provider>
 }
