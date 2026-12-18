@@ -25,7 +25,7 @@
 export const NOME_COOKIE = 'sessao_manutencao'
 
 /** Rotas que existem para quem AINDA NÃO tem sessão. */
-export const ROTAS_PUBLICAS = ['/login', '/api/auth/sessao'] as const
+export const ROTAS_PUBLICAS = ['/login', '/api/auth/sessao', '/api/auth/hub'] as const
 
 /**
  * Prazo do cookie = prazo do token, nunca mais.
@@ -46,6 +46,25 @@ export function opcoesCookie(maxAge: number, seguro: boolean) {
     sameSite: 'lax' as const,
     // Em produção o dashboard fica atrás de HTTPS; em rede interna por HTTP o
     // `secure` impediria o cookie de ser gravado e o login entraria em laço.
+    secure: seguro,
+    path: '/',
+    maxAge,
+  }
+}
+
+/**
+ * Cookie da sessão do HUBBI (8 h, ver server/auth/hubSso.ts).
+ *
+ * Em HTTPS vai `SameSite=None; Secure`: o HUBBI de produção
+ * (bi.sebratel.net.br) é do mesmo site e `lax` bastaria, mas o de staging
+ * (186.219.134.246:3011) é OUTRO site, e num iframe de outro site cookie `lax`
+ * não é gravado — o login daria certo e a próxima tela voltaria ao bloqueio.
+ * Sem HTTPS, `None` seria recusado pelo navegador; fica `lax`.
+ */
+export function opcoesCookieHub(maxAge: number, seguro: boolean) {
+  return {
+    httpOnly: true,
+    sameSite: seguro ? ('none' as const) : ('lax' as const),
     secure: seguro,
     path: '/',
     maxAge,

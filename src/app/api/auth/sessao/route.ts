@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { verificarIdToken } from '@/server/auth/firebaseToken'
-import { NOME_COOKIE, opcoesCookie, segundosAteVencer } from '@/server/auth/sessao'
+import { NOME_COOKIE, opcoesCookie, opcoesCookieHub, segundosAteVencer } from '@/server/auth/sessao'
+import { lerConfigHub } from '@/server/auth/hubSso'
 import { ipDe, registrarSessao, sessaoDerrubada } from '@/server/auth/sessoesAbertas'
 
 export const dynamic = 'force-dynamic'
@@ -33,6 +34,20 @@ const MOTIVOS_HUMANOS: Record<string, string> = {
 }
 
 export async function POST(req: NextRequest) {
+  /**
+   * HUB_ONLY (17/12/2026): só se entra pelo HUBBI. O login com Google é
+   * recusado AQUI, no servidor — esconder o botão na tela não bastaria, porque
+   * este POST continua alcançável por quem souber o endereço. Sem exceção para
+   * ADMIN_EMAILS: a porta de emergência é HUB_ONLY=false + redeploy.
+   */
+  if (lerConfigHub().hubOnly) {
+    console.warn('[auth] login com Google recusado: HUB_ONLY ativo')
+    return NextResponse.json(
+      { erro: 'acesse pelo HUBBI', motivo: 'hub-only' },
+      { status: 403, headers: { 'cache-control': 'no-store' } }
+    )
+  }
+
   let idToken: unknown
   try {
     idToken = ((await req.json()) as { idToken?: unknown }).idToken
@@ -116,9 +131,17 @@ export async function POST(req: NextRequest) {
   return r
 }
 
-/** Logout: apaga o cookie. O SDK do Firebase encerra o lado dele no cliente. */
-export async function DELETE() {
+/**
+ * Logout: apaga o cookie. O SDK do Firebase encerra o lado dele no cliente.
+ *
+ * Em HTTPS a remoção sai com `SameSite=None; Secure`: é o único jeito de ela
+ * valer também dentro do iframe do HUBBI de staging (outro site), onde um
+ * Set-Cookie `lax` é ignorado — e serve igual para o cookie do Google.
+ */
+export async function DELETE(req: NextRequest) {
   const r = NextResponse.json({ ok: true })
-  r.cookies.set(NOME_COOKIE, '', opcoesCookie(0, false))
+  const seguro =
+    req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https'
+  r.cookies.set(NOME_COOKIE, '', seguro ? opcoesCookieHub(0, true) : opcoesCookie(0, false))
   return r
 }
