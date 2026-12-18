@@ -41,7 +41,19 @@ export default async function LayoutDashboard({ children }: { children: React.Re
    * antes de escrevê-lo — ver `middleware.ts`. Ler daqui é ler o que o portão
    * verificou, não o que o navegador afirmou.
    */
-  const email = (await headers()).get('x-usuario-email') ?? ''
+  const h = await headers()
+  const email = h.get('x-usuario-email') ?? ''
+
+  /**
+   * Sessão aberta pelo HUBBI (17/12/2026): não há usuário no SDK do Firebase,
+   * então quem está logado vem do servidor (o middleware conferiu a sessão e
+   * escreveu nome e e-mail). Nesse caso o Firebase nem é iniciado: o listener
+   * dele regravaria o cookie com um login Google guardado no navegador.
+   */
+  const usuarioHub =
+    h.get('x-usuario-via') === 'hub'
+      ? { email, nome: decodificarNome(h.get('x-usuario-nome')) ?? email, foto: null }
+      : null
 
   /**
    * ⚠️ ESTE LAYOUT NÃO DECIDE MAIS QUEM ABRE A TELA — item Z de docs/06.
@@ -72,7 +84,10 @@ export default async function LayoutDashboard({ children }: { children: React.Re
      * Não está no layout raiz (que envolveria o login também) por dois motivos:
      * o raiz é estático — ver acima — e a tela de login conduz o próprio fluxo.
      */
-    <SessaoFirebase config={obterConfigFirebase()}>
+    <SessaoFirebase
+      config={usuarioHub ? null : obterConfigFirebase()}
+      usuarioServidor={usuarioHub}
+    >
       <ProvedorFiltroSalvo inicial={filtroSalvo}>
         {/* Suspense porque os dois leem a query string (`useSearchParams`). As
             alturas do fallback são as reais (topo 52 + navegação 36; barra 50),
@@ -103,4 +118,13 @@ export default async function LayoutDashboard({ children }: { children: React.Re
       </ProvedorFiltroSalvo>
     </SessaoFirebase>
   )
+}
+
+function decodificarNome(bruto: string | null): string | null {
+  if (!bruto) return null
+  try {
+    return decodeURIComponent(bruto)
+  } catch {
+    return null
+  }
 }

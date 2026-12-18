@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth'
 import { obterAuth, type ConfigFirebase } from '@/lib/firebaseCliente'
 import { gravarSessao, gravarSessaoDetalhada } from '@/lib/clienteHttp'
@@ -38,6 +38,20 @@ const MOTIVOS: Record<string, string> = {
   derrubada: 'Sua sessão foi encerrada por um administrador. Entre novamente.',
   'sessao-derrubada': 'Sua sessão foi encerrada por um administrador. Entre novamente.',
 }
+
+/**
+ * Por que a entrada pelo HUBBI falhou — `motivo` de `POST /api/auth/hub`.
+ * O que não estiver aqui cai na mensagem geral.
+ */
+const MOTIVOS_HUB: Record<string, string> = {
+  'hub-reuso': 'Este link de acesso já foi usado. Abra o painel de novo pelo HUBBI.',
+  'hub-vencido': 'O link de acesso venceu. Abra o painel de novo pelo HUBBI.',
+  'hub-domínio': 'Só contas @sebratel.com.br entram por aqui.',
+  'hub-app errado': 'Este cartão do HUBBI não é deste painel.',
+}
+
+/** Entrada pelo HUBBI, como o servidor a vê (lida do ambiente em runtime). */
+export type HubLogin = { ligado: boolean; hubOnly: boolean; url: string }
 
 /** Estes dois não são erro: são explicação, e têm aviso próprio no card. */
 const SAIDAS = new Set(['expirada', 'token-vencido', 'saiu'])
@@ -79,15 +93,72 @@ function mensagemDoErro(e: unknown): string {
 export function TelaLogin({
   config,
   dominio,
+  hub,
 }: {
   config: ConfigFirebase | null
   dominio: string
+  hub: HubLogin
 }) {
   const params = useSearchParams()
+  const router = useRouter()
   const destino = destinoSeguro(params.get('destino'))
   const motivo = params.get('motivo')
 
-  const [estado, setEstado] = useState<Estado>(config ? 'verificando' : 'pronto')
+  /**
+   * Token do HUBBI (`?sso_token=`), lido UMA vez: logo abaixo ele sai da URL,
+   * e a releitura da query viria vazia.
+   */
+  const [tokenHub] = useState(() => (hub.ligado ? params.get('sso_token') : null))
+  const [trocandoHub, setTrocandoHub] = useState(Boolean(tokenHub))
+  const [erroHub, setErroHub] = useState<string | null>(null)
+  // o StrictMode do React roda o efeito duas vezes em dev; o token é de uso
+  // único, e a segunda troca seria recusada como reuso
+  const trocou = useRef(false)
+
+  /**
+   * Troca o token do HUBBI pela sessão e volta à tela pedida.
+   *
+   * A volta é `router.replace` — navegação INTERNA do Next — e não
+   * `location.assign`, de propósito: com HUB_ONLY, navegação de topo
+   * (`Sec-Fetch-Dest: document`) é barrada no middleware, para o cookie não
+   * abrir o dashboard numa aba solta. É o que deixa o HUBBI abrir o painel numa
+   * aba nova (link http) e ainda assim entrar.
+   */
+  useEffect(() => {
+    if (!tokenHub || trocou.current) return
+    trocou.current = true
+
+    // tira o token da URL (histórico, favoritos, quem olha por cima do ombro)
+    const url = new URL(location.href)
+    url.searchParams.delete('sso_token')
+    history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
+
+    void fetch('/api/auth/hub', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: tokenHub }),
+    })
+      .then(async (r) => {
+        if (r.ok) {
+          router.replace(destino)
+          return
+        }
+        const corpo = (await r.json().catch(() => null)) as { motivo?: string } | null
+        setErroHub(
+          (corpo?.motivo && MOTIVOS_HUB[corpo.motivo]) ??
+            'Não consegui validar o acesso pelo HUBBI. Abra o painel de novo por lá.'
+        )
+        setTrocandoHub(false)
+      })
+      .catch(() => {
+        setErroHub('Não consegui falar com o servidor. Abra o painel de novo pelo HUBBI.')
+        setTrocandoHub(false)
+      })
+  }, [tokenHub, destino, router])
+
+  const [estado, setEstado] = useState<Estado>(
+    config && !hub.hubOnly && !tokenHub ? 'verificando' : 'pronto'
+  )
   const [erro, setErro] = useState<string | null>(
     motivo && MOTIVOS[motivo] ? MOTIVOS[motivo] : null
   )
@@ -102,7 +173,9 @@ export function TelaLogin({
    * pessoa veria o popup do Google todo dia de manhã, sem necessidade.
    */
   useEffect(() => {
-    if (!config) return
+    // HUB_ONLY: o Google nem é consultado (o servidor recusaria de todo jeito).
+    // Com token do HUBBI na mão, quem abre a sessão é a troca acima.
+    if (!config || hub.hubOnly || tokenHub) return
 
     const auth = obterAuth(config)
     return onAuthStateChanged(
@@ -136,7 +209,7 @@ export function TelaLogin({
       },
       () => setEstado('pronto')
     )
-  }, [config, destino, dominio])
+  }, [config, destino, dominio, hub.hubOnly, tokenHub])
 
   const entrar = useCallback(async () => {
     if (!config) return
@@ -167,6 +240,21 @@ export function TelaLogin({
       setEstado('pronto')
     }
   }, [config, destino, dominio])
+
+  /**
+   * HUB_ONLY: nenhum botão de login, só o caminho para o HUBBI. Também durante
+   * a troca do token, mesmo sem HUB_ONLY, para não piscar o botão do Google.
+   */
+  const modoHub = hub.hubOnly || trocandoHub
+  const avisoHub =
+    erroHub ??
+    (expirou
+      ? 'Sua sessão expirou. Abra o painel de novo pelo HUBBI.'
+      : saiu
+        ? 'Você saiu do dashboard. Abra de novo pelo HUBBI quando precisar.'
+        : motivo === 'derrubada' || motivo === 'sessao-derrubada'
+          ? 'Sua sessão foi encerrada por um administrador. Abra de novo pelo HUBBI.'
+          : null)
 
   return (
     <div className="login">
@@ -219,78 +307,112 @@ export function TelaLogin({
           <div className={`login-card${erro ? ' tremer' : ''}`}>
             <header>
               <span className="etiqueta">MAN · Manutenção FTTX</span>
-              <h1>Acessar o dashboard</h1>
+              <h1>{modoHub ? 'Acesse pelo HUBBI' : 'Acessar o dashboard'}</h1>
               <p>
-                Entre com a sua conta Google corporativa. As telas liberadas dependem da sua
-                permissão.
+                {modoHub
+                  ? 'Este painel abre só dentro do HUBBI, com a sua conta corporativa.'
+                  : 'Entre com a sua conta Google corporativa. As telas liberadas dependem da sua permissão.'}
               </p>
             </header>
 
-            {expirou && !erro && (
-              <div className="login-expirou">
-                <Icone nome="relogio" tamanho={15} />
-                <span>
-                  Sua sessão expirou e você foi desconectado. Entre novamente para continuar.
-                </span>
-              </div>
-            )}
-
-            {saiu && !erro && (
-              <div className="login-expirou">
-                <Icone nome="relogio" tamanho={15} />
-                <span>Você saiu do dashboard. Entre novamente quando precisar.</span>
-              </div>
-            )}
-
-            <div className="login-aviso">
-              <div className="icone">
-                <Icone nome="cadeado" tamanho={17} />
-              </div>
-              <div>
-                <p>
-                  Domínio liberado: <b>@{dominio}</b>
-                </p>
-                <span>Não é a sua conta? Saia do Google antes de entrar.</span>
-              </div>
-            </div>
-
-            {erro && (
-              <div className="banner error" role="alert">
-                <Icone nome="alerta" tamanho={14} />
-                <span>{erro}</span>
-              </div>
-            )}
-
-            {config === null && (
-              <div className="banner">
-                O servidor está sem <code>FIREBASE_API_KEY</code>,{' '}
-                <code>FIREBASE_AUTH_DOMAIN</code>, <code>FIREBASE_PROJECT_ID</code> ou{' '}
-                <code>FIREBASE_APP_ID</code>. Configure no ambiente e recrie o container
-                para habilitar o login.
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="botao-google"
-              onClick={() => void entrar()}
-              disabled={estado !== 'pronto' || config === null}
-            >
-              <span className="marca">
-                {estado === 'pronto' ? (
-                  <MarcaGoogle />
-                ) : (
+            {modoHub ? (
+              trocandoHub ? (
+                <div className="login-expirou" role="status">
                   <span className="spin">
-                    <Icone nome="atualizar" tamanho={16} />
+                    <Icone nome="atualizar" tamanho={15} />
                   </span>
-                )}
-              </span>
-              {estado === 'verificando'
-                ? 'Verificando sessão…'
-                : estado === 'entrando'
-                  ? 'Autenticando…'
-                  : 'Entrar com Google'}
-            </button>
+                  <span>Abrindo pelo HUBBI…</span>
+                </div>
+              ) : (
+                <>
+                  {avisoHub && (
+                    <div className="login-expirou" role="alert">
+                      <Icone nome="relogio" tamanho={15} />
+                      <span>{avisoHub}</span>
+                    </div>
+                  )}
+                  {/* `_top`: dentro do iframe, abre o HUBBI na janela inteira em
+                      vez de um HUBBI dentro do próprio HUBBI */}
+                  <a
+                    className="botao-google"
+                    href={hub.url}
+                    target="_top"
+                    rel="noopener"
+                    style={{ textDecoration: 'none', justifyContent: 'center' }}
+                  >
+                    Abrir o HUBBI
+                  </a>
+                </>
+              )
+            ) : (
+              <>
+              {expirou && !erro && (
+                <div className="login-expirou">
+                  <Icone nome="relogio" tamanho={15} />
+                  <span>
+                    Sua sessão expirou e você foi desconectado. Entre novamente para continuar.
+                  </span>
+                </div>
+              )}
+
+              {saiu && !erro && (
+                <div className="login-expirou">
+                  <Icone nome="relogio" tamanho={15} />
+                  <span>Você saiu do dashboard. Entre novamente quando precisar.</span>
+                </div>
+              )}
+
+              <div className="login-aviso">
+                <div className="icone">
+                  <Icone nome="cadeado" tamanho={17} />
+                </div>
+                <div>
+                  <p>
+                    Domínio liberado: <b>@{dominio}</b>
+                  </p>
+                  <span>Não é a sua conta? Saia do Google antes de entrar.</span>
+                </div>
+              </div>
+
+              {(erro ?? erroHub) && (
+                <div className="banner error" role="alert">
+                  <Icone nome="alerta" tamanho={14} />
+                  <span>{erro ?? erroHub}</span>
+                </div>
+              )}
+
+              {config === null && (
+                <div className="banner">
+                  O servidor está sem <code>FIREBASE_API_KEY</code>,{' '}
+                  <code>FIREBASE_AUTH_DOMAIN</code>, <code>FIREBASE_PROJECT_ID</code> ou{' '}
+                  <code>FIREBASE_APP_ID</code>. Configure no ambiente e recrie o container
+                  para habilitar o login.
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="botao-google"
+                onClick={() => void entrar()}
+                disabled={estado !== 'pronto' || config === null}
+              >
+                <span className="marca">
+                  {estado === 'pronto' ? (
+                    <MarcaGoogle />
+                  ) : (
+                    <span className="spin">
+                      <Icone nome="atualizar" tamanho={16} />
+                    </span>
+                  )}
+                </span>
+                {estado === 'verificando'
+                  ? 'Verificando sessão…'
+                  : estado === 'entrando'
+                    ? 'Autenticando…'
+                    : 'Entrar com Google'}
+              </button>
+              </>
+            )}
 
             <p className="login-rodape">
               Problemas para acessar? Fale com{' '}

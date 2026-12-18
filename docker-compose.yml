@@ -98,6 +98,18 @@ services:
       # contra ficar sem ninguém capaz de abrir Configurações.
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
 
+      # ---- entrada pelo HUBBI (bi.sebratel.net.br) — OPCIONAL ----
+      # Sem HUB_SSO_SECRET e HUB_APP_ID nada muda: o login continua o do Google.
+      # HUB_SSO_SECRET = o HUBBI_SSO_SECRET do HUBBI (32+ caracteres).
+      # HUB_APP_ID = id(s) do(s) cartão(ões) no HUBBI, separados por vírgula.
+      # HUB_ONLY=true: só entra quem vem do HUBBI — o Google é recusado no
+      # servidor, sem exceção de ADMIN_EMAILS. Emergência: HUB_ONLY=false e
+      # recriar o container. Lidas em RUNTIME: não precisam de rebuild.
+      HUB_SSO_SECRET: ${HUB_SSO_SECRET:-}
+      HUB_APP_ID: ${HUB_APP_ID:-}
+      HUB_ONLY: ${HUB_ONLY:-false}
+      HUB_URL: ${HUB_URL:-https://bi.sebratel.net.br}
+
       # ---- IA (opcional) ----
       # APP_SECRET cifra a chave do provedor de IA em repouso. Se ficar vazio,
       # uma chave é gerada sozinha em /app/data/.secret — funciona, mas aí a
